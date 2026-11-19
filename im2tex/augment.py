@@ -19,8 +19,9 @@ HANDWRITTEN_SYMBOL_PX = 41
 # between ink and paper, as the pencil is faint), about 30 px after the margins. IAM's text lines and the mixed
 # lines made from them are long, so fitting them 1024 px wide shrinks them: 27.5 and 33.5 px at the inference
 # size (the margins barely matter on a wide line). GNHK's lines are short photos, half of them limited by width:
-# 33 px at the inference size, about 31 after the margins.
-SMALLER_HANDWRITTEN_SYMBOL_PX = {"hme100k": 30, "iam": 27, "mixed_lines": 32, "gnhk": 31}
+# 33 px at the inference size, about 31 after the margins. IAM-OnDB's lines, drawn like OneNote ink: 35 px where
+# the user's own lines measure 40 the same way.
+SMALLER_HANDWRITTEN_SYMBOL_PX = {"hme100k": 30, "iam": 27, "mixed_lines": 32, "gnhk": 31, "iam_ondb": 35}
 
 
 def draw_scales(sources, rng: np.random.Generator) -> np.ndarray:

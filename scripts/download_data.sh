@@ -22,6 +22,9 @@
 #   GNHK (text in the wild)  CC BY 4.0  https://github.com/GoodNotes/GNHK-dataset (GoodNotes' download page is
 #                            gone). Fetched from a page-level Hugging Face copy that keeps the original word
 #                            annotations (radhakrishnadeshpande/gnhk-pagelevel).
+#   IAM-OnDB (pen strokes)   IAM's terms, non-commercial research only. Not fetched here: download it by hand
+#                            (registration asked) from https://fki.tic.heia-fr.ch/databases/iam-on-line-handwriting-database
+#                            and see scripts/prepare_iam_ondb.py.
 set -euo pipefail
 DATA=${IM2TEX_DATA:-$HOME/im2tex-data}
 

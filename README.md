@@ -44,6 +44,7 @@ python scripts/prepare_crohme2023.py   # test only: handwriting scanned from pap
 python scripts/prepare_hme100k.py      # train only: photos of handwritten school math
 python scripts/prepare_iam.py          # handwritten English text lines, labels written back as written
 python scripts/prepare_gnhk.py         # photographed handwriting from many writers, cut into straightened lines
+python scripts/prepare_iam_ondb.py     # optional, manual download: IAM-OnDB's pen-stroke lines drawn like OneNote ink
 python scripts/prepare_omnidocbench.py # test only: display equations cut from real slides, textbooks, papers
 python scripts/render_synthetic.py ~/im2tex-data/unimer/train/refs.jsonl --n 50000   # 9 math fonts
 python scripts/make_mixed_lines.py --split train --n 150000   # IAM lines cut at word gaps, formulas glued in
@@ -151,8 +152,9 @@ and each keeps its own license.
 | HME100K (unofficial Hugging Face copy) | TAL Education's terms, research only | training |
 | IAM text lines (Teklia's Hugging Face copy) | IAM's terms, non-commercial research only | training, test |
 | GNHK (GoodNotes; a page-level Hugging Face copy) | CC BY 4.0 | training, test |
+| IAM-OnDB (downloaded by hand, registration asked) | IAM's terms, non-commercial research only | training |
 | Handwritten notes pages (HumynLabs) | unclear: listed as CC BY 4.0, but the pages credit pkalika.in | test |
 
-**Model weights** trained here learn from MathWriting, CROHME, HME100K and IAM, so share them for research and
+**Model weights** trained here learn from MathWriting, CROHME, HME100K, IAM and IAM-OnDB, so share them for research and
 personal use only, under the same non-commercial terms, and list the datasets above alongside them.
 The comparison models in `baselines/` are downloaded at run time and keep their own licenses.

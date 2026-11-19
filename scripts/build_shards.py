@@ -38,6 +38,9 @@ SOURCES = {
     # Your own handwritten pages (scripts/prepare_ink_pages.py), when there are any.
     "ink_pages": (DATA / "ink_pages/train", 0.0),
     "ink_pages_valid": (DATA / "ink_pages/validation", None),
+    # IAM-OnDB's pen-stroke lines drawn like OneNote ink (scripts/prepare_iam_ondb.py). None held out, so the
+    # validation lines stay those of earlier runs.
+    "iam_ondb": (DATA / "iam_ondb/train", 0.0),
 }
 FEATURES = Features({"id": Value("string"), "source": Value("string"), "label": Value("string"),
                      "image": Value("binary"), "width": Value("int32"), "height": Value("int32")})
