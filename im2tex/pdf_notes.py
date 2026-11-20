@@ -83,8 +83,25 @@ def _image(strokes) -> Image.Image:
     return Image.fromarray(render_ink([q for s in strokes for q in s.outlines], filled=True)).convert("RGB")
 
 
+def _splits(text: str) -> bool:
+    try:
+        split_page(text)
+    except PageError:
+        return False
+    return True
+
+
 def _read(strokes, predict) -> str:
-    return predict([_image(strokes)])[0].strip()
+    """A line's reading. One with an unpaired $ ("$ e ) $ \\{ 0 1 \\} $", "$ F ( c ) = \\{ ...") would break its
+    page's text and math, so of the readings with one $ taken out, or one added at an end, that split, the model's
+    likeliest is kept."""
+    image = _image(strokes)
+    text = predict([image])[0].strip()
+    if _splits(text):
+        return text
+    options = [(text[:m.start()] + text[m.end():]).strip() for m in re.finditer(r"(?<!\\)\$ ?", text)]
+    options = [o for o in options + [text + " $", "$ " + text] if _splits(o)]
+    return predict.choose([image], options)[0] if options else text
 
 
 def _height(strokes) -> float:

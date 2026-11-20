@@ -6,7 +6,7 @@ import pypdfium2.raw as pdfium_c
 from PIL import Image
 
 from im2tex.ink import PdfStroke
-from im2tex.pdf_notes import (Line, _image, _split_row, _two_problems, group_notes, join_side_notes, latex,
+from im2tex.pdf_notes import (Line, _image, _read, _split_row, _two_problems, group_notes, join_side_notes, latex,
                               markdown_table, note_lines, read_note, to_markdown, typed_lines)
 
 
@@ -104,6 +104,17 @@ def test_two_problems_side_by_side_found_as_one_line_are_read_as_two():
     assert [(line.text, line.box) for line in halves] == [("1. $ x $", (10, 100, 26, 106)),
                                                           ("2. $ y $", (40, 100, 45, 105))]
     assert _two_problems(left + right, "1. $ x $ and $ y $", predict) is None  # no second number: one line
+
+
+def test_a_reading_with_an_unpaired_dollar_keeps_the_likeliest_mended_one():
+    liked = {r"5. e ) $ \{ 0 1 \} $", r"$ F ( c ) = \{ 1 $"}  # the readings the model finds likeliest
+    choose = lambda images, options: [max(options, key=lambda o: o in liked)]
+    for read, mended in ((r"5. $ e ) $ \{ 0 1 \} $", r"5. e ) $ \{ 0 1 \} $"), (r"$ F ( c ) = \{ 1", r"$ F ( c ) = \{ 1 $")):
+        predict = lambda images: [read]
+        predict.choose = choose
+        assert _read([_stroke(10, 100, 5)], predict) == mended
+    predict = lambda images: [r"costs \$ 5 and $ x $"]  # an escaped dollar is text: nothing to mend
+    assert _read([_stroke(10, 100, 5)], predict) == r"costs \$ 5 and $ x $"
 
 
 def test_a_line_at_a_page_break_is_read_once_and_whole():
