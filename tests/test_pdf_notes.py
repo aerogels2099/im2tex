@@ -7,7 +7,8 @@ from PIL import Image
 
 from im2tex.ink import PdfStroke
 from im2tex.pdf_notes import (Line, _image, _read, _side_by_side, _split_row, _two_problems, group_notes,
-                              join_side_notes, latex, markdown_table, note_lines, read_note, to_markdown, typed_lines)
+                              join_side_notes, latex, markdown_table, note_lines, read_note, read_page, to_markdown,
+                              typed_lines)
 
 
 def test_a_note_in_parentheses_joins_the_line_on_its_row():
@@ -154,8 +155,8 @@ def test_a_line_at_a_page_break_is_read_once_and_whole():
 
 
 def _note_pdf(pages):
-    """A PDF of 595 x 843 pt pages, each with typed lines (text, x, baseline y down), ink squares (x, y, size) and
-    optionally pictures (x, y, size)."""
+    """A PDF of 595 x 843 pt pages, each with typed lines (text, x, baseline y down), ink squares (x, y, size) or
+    rectangles (x, y, width, height) and optionally pictures (x, y, size)."""
     pdf = pdfium.PdfDocument.new()
     for typed, squares, *pictures in pages:
         page = pdf.new_page(595, 843)
@@ -170,9 +171,10 @@ def _note_pdf(pages):
             pdfium_c.FPDFText_SetText(obj, (ctypes.c_ushort * (len(ws) // 2)).from_buffer_copy(ws))
             pdfium_c.FPDFPageObj_Transform(obj, 1, 0, 0, 1, x, 843 - y)
             pdfium_c.FPDFPage_InsertObject(page.raw, obj)
-        for x, y, s in squares:
+        for x, y, s, *t in squares:
+            t = t[0] if t else s
             obj = pdfium_c.FPDFPageObj_CreateNewPath(x, 843 - y)
-            for px, py in ((x + s, 843 - y), (x + s, 843 - y - s), (x, 843 - y - s)):
+            for px, py in ((x + s, 843 - y), (x + s, 843 - y - t), (x, 843 - y - t)):
                 pdfium_c.FPDFPath_LineTo(obj, px, py)
             pdfium_c.FPDFPath_Close(obj)
             pdfium_c.FPDFPageObj_SetFillColor(obj, 0, 0, 0, 255)
@@ -198,3 +200,9 @@ def test_a_note_reads_its_title_and_date_and_leaves_out_footers(tmp_path):
     assert title == "5.3-4 Homework"
     assert text == ("# 5.3-4 Homework\n\n*Thursday, September 11, 2025 4:04 PM*\n\nOne\n\n*Attached file: PS1*\n\n"
                     "Two\n")
+
+
+def test_a_page_read_alone_has_its_drawings_as_figures():
+    pdf = _note_pdf([([], [(100, 200, 8), (110, 200, 9), (120, 200, 7),  # a line of writing
+                           (300, 400, 60, 1), (330, 370, 1, 60)])])  # under it, a level line across an upright one
+    assert [line.text for line in read_page(pdf[0], lambda images: ["One"])] == ["One", "[figure]"]

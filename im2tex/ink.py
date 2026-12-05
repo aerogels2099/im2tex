@@ -72,6 +72,7 @@ HEAD_H, FIRST_ROW, ROW_GAP = 3.5, 2.0, 1.2  # the head's bottom within this abov
 #                                             within this below it; the table ends at an empty gap this tall
 COL_GAP, HEAD_GAP = 0.5, 0.6  # strokes this close across share a column; the head's titles are this far apart
 DRAW_W = 4.0  # a drawing: level and upright lines at least this long crossing (writing has none)
+SKETCH_W, SKETCH_N = 2.0, 3  # or a sketch of boxes: this many level and upright lines this long, meeting at the ends
 
 
 @dataclass
@@ -223,8 +224,9 @@ def column_order(boxes, h, movable, problems=()) -> list[int]:
     above that shares its width) when the lines between are all a column beside it (at least COLUMN_W wide,
     clear of its column's width, each level with a line of its column) that reaches its height or holds another
     problem (a line in `problems`, starting with its number): the writing went back to an earlier column of
-    work written side by side, and each column is read on its own. (A line added later beside a step, like
-    "+ 1/16" after "= 2", is neither: the step under them stays after it.)"""
+    work written side by side, and each column is read on its own. It moves up too when the lines between all
+    lie below it: started before it, lower down, the writing went back up to finish the step. (A line added later
+    beside a step, like "+ 1/16" after "= 2", is neither: the step under them stays after it.)"""
     level = lambda a, b: min(a[3], b[3]) > max(a[1], b[1])
     order = list(range(len(boxes)))
     for _ in range(len(order) ** 2):
@@ -237,8 +239,9 @@ def column_order(boxes, h, movable, problems=()) -> list[int]:
             x0, x1 = min(box[0], boxes[order[p]][0]), max(box[2], boxes[order[p]][2])
             column = [boxes[order[m]] for m in above] + [box]
             between = [boxes[j] for j in order[p + 1:k]]
-            if all(b[2] - b[0] >= COLUMN_W * h and (b[2] <= x0 or b[0] >= x1) and any(level(b, c) for c in column)
-                   for b in between) and (any(level(b, box) for b in between) or set(order[p + 1:k]) & set(problems)):
+            if all(b[1] >= box[3] for b in between) or all(
+                    b[2] - b[0] >= COLUMN_W * h and (b[2] <= x0 or b[0] >= x1) and any(level(b, c) for c in column)
+                    for b in between) and (any(level(b, box) for b in between) or set(order[p + 1:k]) & set(problems)):
                 order.insert(p + 1, order.pop(k))
                 break
         else:
@@ -406,33 +409,58 @@ def _table_under(strokes, rule, marks, h, taken):
     return sorted(used), rows
 
 
+def _two_rows(line, boxes, h):
+    """A line whose strokes fall into two rows that barely overlap -> (top, bottom), else None: cut at the widest
+    gap between the strokes' middles, if at least h/2, the rows overlapping by at most 0.3h. (A pmf written close,
+    a column at a time, is found as one line.)"""
+    if len(line) < 2:
+        return None
+    order = sorted(line, key=lambda i: boxes[i][1] + boxes[i][3])
+    mids = [(boxes[i][1] + boxes[i][3]) / 2 for i in order]
+    k = int(np.argmax(np.diff(mids))) + 1
+    top, bottom = order[:k], order[k:]
+    if mids[k] - mids[k - 1] < 0.5 * h or max(boxes[i][3] for i in top) - min(boxes[i][1] for i in bottom) > 0.3 * h:
+        return None
+    return top, bottom
+
+
+def _pmf_rows(a, b, boxes, h):
+    """Two rows of strokes -> the table's rows of cells, if together they fall into a column of titles and at least
+    four of values, short (a number, a fraction: at most 5h wide), each with one cell of both rows (two lines of
+    words don't); else None."""
+    cols = _runs(boxes, a + b, 0, 0.7 * h)
+    while len(cols) > 1 and not (set(cols[0]) & set(a) and set(cols[0]) & set(b)) and (
+            min(boxes[i][0] for i in cols[1]) - max(boxes[i][2] for i in cols[0]) < 1.5 * h):
+        cols[:2] = [cols[0] + cols[1]]  # a title written with a gap ("p (y)")
+    cells = [[[i for i in c if i in set(row)] for row in (a, b)] for c in cols[1:]]
+    if len(cols) >= 5 and all(max(boxes[i][2] for i in c) - min(boxes[i][0] for i in c) <= 5 * h
+                              and all(part and len(_runs(boxes, part, 0, 0.7 * h)) == 1 for part in parts)
+                              for c, parts in zip(cols[1:], cells)):
+        return [[[i for i in c if i in set(row)] for c in cols] for row in (a, b)]
+    return None
+
+
 def _two_row_tables(boxes, h, taken) -> list[tuple[list[int], list[list[list[int]]]]]:
-    """Tables of two rows drawn without lines (a pmf: values over their probabilities): a line of writing and the
-    one right under it whose strokes together fall into a column of titles and at least four of values, short
-    (a number, a fraction: at most 5h wide), each with one cell of both rows (two lines of words don't)."""
+    """Tables of two rows drawn without lines (a pmf: values over their probabilities, _pmf_rows): a line of
+    writing and the one right under it, or else a line found whole whose strokes fall into two rows (_two_rows)."""
     rest = [i for i in range(len(boxes)) if i not in taken]
     lines = [[rest[i] for i in line] for line in find_lines([boxes[i] for i in rest])]
     box = {id(line): (min(boxes[i][0] for i in line), min(boxes[i][1] for i in line),
                       max(boxes[i][2] for i in line), max(boxes[i][3] for i in line)) for line in lines}
     out, used = [], set()
     for a in lines:
+        if used & set(a):
+            continue
         A = box[id(a)]
         under = [line for line in lines if line is not a and (A[1] + A[3]) / 2 < box[id(line)][1] <= A[3] + 1.5 * h
                  and _shares(A, box[id(line)])]
-        if not under or used & set(a):
-            continue
-        b = min(under, key=lambda line: box[id(line)][1])
-        cols = _runs(boxes, a + b, 0, 0.7 * h)
-        while len(cols) > 1 and not (set(cols[0]) & set(a) and set(cols[0]) & set(b)) and (
-                min(boxes[i][0] for i in cols[1]) - max(boxes[i][2] for i in cols[0]) < 1.5 * h):
-            cols[:2] = [cols[0] + cols[1]]  # a title written with a gap ("p (y)")
-        cells = [[[i for i in c if i in set(row)] for row in (a, b)] for c in cols[1:]]
-        if len(cols) >= 5 and not used & set(b) and all(
-                max(boxes[i][2] for i in c) - min(boxes[i][0] for i in c) <= 5 * h
-                and all(part and len(_runs(boxes, part, 0, 0.7 * h)) == 1 for part in parts)
-                for c, parts in zip(cols[1:], cells)):
-            out.append((sorted(a + b), [[[i for i in c if i in set(row)] for c in cols] for row in (a, b)]))
-            used |= set(a + b)
+        pairs = [(a, min(under, key=lambda line: box[id(line)][1]))] if under else []
+        pairs += [r] if (r := _two_rows(a, boxes, h)) else []
+        for top, bottom in pairs:
+            if not used & set(bottom) and (rows := _pmf_rows(top, bottom, boxes, h)):
+                out.append((sorted(top + bottom), rows))
+                used |= set(top + bottom)
+                break
     return out
 
 
@@ -523,9 +551,10 @@ def find_lines(boxes, fixed=(), points=None) -> list[list[int]]:
 
 def find_drawings(strokes: list[PdfStroke], skip=()) -> list[tuple[list[int], tuple]]:
     """Drawings among strokes (a sketch of a solid, boxes drawn over a graph), strokes in `skip` (tables) aside:
-    long level lines crossing long upright ones, with every stroke inside the box around them -> for each, its
-    stroke indices and that box. Writing has no such crossings: an integral sign, a bracket or a fraction bar
-    is long one way only, and they meet at most at their ends."""
+    long level lines crossing long upright ones, or at least SKETCH_N of each, shorter, meeting at their ends (a
+    sketch drawn in boxes), with every stroke inside the box around them -> for each, its stroke indices and that
+    box. Writing has no such crossings: an integral sign, a bracket or a fraction bar is long one way only, and
+    they meet at most at their ends, a few at a time."""
     boxes = [s.box for s in strokes]
     if not boxes:
         return []
@@ -539,6 +568,17 @@ def find_drawings(strokes: list[PdfStroke], skip=()) -> list[tuple[list[int], tu
             (ax0, ay0, ax1, ay1), (cx0, cy0, cx1, cy1) = boxes[a], boxes[c]
             if ax0 + 0.5 * h < (cx0 + cx1) / 2 < ax1 - 0.5 * h and cy0 + 0.5 * h < (ay0 + ay1) / 2 < cy1 - 0.5 * h:
                 regions.append(_union(boxes[a], boxes[c]))
+    near = lambda a, b: a[0] - 0.5 * h <= b[2] and b[0] <= a[2] + 0.5 * h and a[1] - 0.5 * h <= b[3] and b[1] <= a[3] + 0.5 * h
+    sketches = []  # straight lines meeting at their ends, as in a cylinder drawn as boxes
+    for i, b in enumerate(boxes):
+        if i in skip or not (w(b) >= SKETCH_W * h and t(b) <= 0.3 * w(b) or t(b) >= SKETCH_W * h and w(b) <= 0.3 * t(b)):
+            continue
+        touching = [g for g in sketches if any(near(b, boxes[j]) for j in g)]
+        sketches = [g for g in sketches if g not in touching] + [[i] + [j for g in touching for j in g]]
+    for g in sketches:
+        if SKETCH_N <= sum(w(boxes[i]) > t(boxes[i]) for i in g) <= len(g) - SKETCH_N:
+            regions.append((min(boxes[i][0] for i in g), min(boxes[i][1] for i in g),
+                            max(boxes[i][2] for i in g), max(boxes[i][3] for i in g)))
     merged = True
     while merged:  # crossings whose boxes meet are one drawing
         merged = False

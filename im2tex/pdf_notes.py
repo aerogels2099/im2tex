@@ -12,7 +12,7 @@ import numpy as np
 import pypdfium2.raw as pdfium_c
 from PIL import Image
 
-from im2tex.ink import (PdfStroke, Table, column_order, find_drawings, find_tables, ink_lines, page_lines, pdf_strokes,
+from im2tex.ink import (PdfStroke, Table, column_order, find_drawings, find_tables, ink_lines, pdf_strokes,
                         render_ink)
 from im2tex.page import PageError, split_page
 
@@ -287,9 +287,18 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
 
 
 def read_page(page, predict) -> list[Line]:
-    """A page's lines of writing, read, in reading order. Lines cut by a page break are left out (read_note reads
-    them whole)."""
-    return read_lines(page_lines(page), predict)
+    """A page's lines of writing, read, in reading order, and its drawings (find_drawings), each a line "[figure]"
+    where it sits. Lines cut by a page break are left out (read_note reads them whole)."""
+    strokes = pdf_strokes(page)
+    found = find_drawings(strokes, {i for idx, _ in find_tables(strokes) for i in idx})
+    drawn = {i for idx, _ in found for i in idx}
+    ink = [line for line in ink_lines([s for i, s in enumerate(strokes) if i not in drawn])
+           if not any(s.clipped for s in line)]
+    lines = read_lines(ink, predict)
+    for _, box in sorted(found, key=lambda d: d[1][1], reverse=True):
+        at = next((k for k, l in enumerate(lines) if l.box[1] >= box[1]), len(lines))
+        lines.insert(at, Line("[figure]", box))
+    return lines
 
 
 def typed_lines(page) -> list[Line]:

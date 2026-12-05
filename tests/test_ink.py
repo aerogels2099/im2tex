@@ -72,6 +72,13 @@ def test_a_step_written_back_in_an_earlier_column_is_read_with_it():
     assert column_order(below, 6.0, {4}, {2}) == [0, 1, 4, 2, 3]  # unless it starts another problem
 
 
+def test_a_step_finished_after_writing_further_down_goes_back_under_its_problem():
+    boxes = [(10, 10, 40, 16), (10, 20, 40, 26), (60, 10, 90, 16),  # 1. and its step, 2. beside it
+             (10, 60, 40, 66),  # the next problem, started lower down
+             (60, 20, 90, 26)]  # then 2.'s "= ..." under it
+    assert column_order(boxes, 6.0, {1, 4}) == [0, 1, 2, 4, 3]
+
+
 def test_an_integral_its_upper_limit_broke_off_joins_its_integrand():
     sign = [(10, 5, 11, 22), (11.5, 20, 12.5, 22.5)]  # the integral sign and its lower limit
     upper = [(11, 0, 13, 1.5)]  # its upper limit, written above it afterwards
@@ -119,6 +126,16 @@ def test_lines_crossing_are_a_drawing_and_writing_is_not():
     bar, integral = _box_stroke(60, 30, 80, 30.4), _box_stroke(58, 22, 59, 40)  # meeting at an end: writing
     [(idx, box)] = find_drawings(letters + lines + [label, bar, integral])
     assert idx == [4, 5, 6] and box == (10, 5, 40, 35)
+
+
+def test_boxes_drawn_in_short_lines_meeting_at_the_ends_are_a_drawing():
+    letters = [_box_stroke(x, 50, x + 3, 54) for x in (10, 15, 20, 25, 30, 35, 40)]
+    sketch = [_box_stroke(100, y, 112, y + 0.4) for y in (10, 22, 34)]  # two boxes, one on the other
+    sketch += [_box_stroke(x, y, x + 0.4, y + 12) for x in (100, 112) for y in (10, 22)]
+    writing = [_box_stroke(60, 30, 80, 30.4), _box_stroke(58, 22, 59, 40), _box_stroke(81, 24, 81.4, 37),
+               _box_stroke(60, 36, 75, 36.4)]  # fraction bars, an integral, an evaluation bar: too few lines
+    [(idx, box)] = find_drawings(letters + sketch + writing)
+    assert idx == list(range(7, 14)) and box == (100, 10, 112.4, 34.4)
 
 
 def _pdf_with_squares(squares):

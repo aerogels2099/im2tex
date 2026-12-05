@@ -1,6 +1,7 @@
 """Read handwritten PDF pages whose ink is vector strokes (OneNote's PDF export) into text with $...$ math: each
 line of writing is found from the strokes, drawn like the training data and read; a line that is all math
-becomes a display formula ($$...$$). Page by page, typed text and pasted pictures are not read. With --markdown,
+becomes a display formula ($$...$$). Page by page, typed text and pasted pictures are not read and a drawing is
+a line [figure]. With --markdown,
 each note becomes a Markdown file: its typed title and date on top, its pages joined (lines cut by a page break
 read whole), pictures such as printouts saved beside it where they sit.
 
