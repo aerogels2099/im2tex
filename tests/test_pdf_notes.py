@@ -6,8 +6,8 @@ import pypdfium2.raw as pdfium_c
 from PIL import Image
 
 from im2tex.ink import PdfStroke
-from im2tex.pdf_notes import (Line, _image, _read, _split_row, _two_problems, group_notes, join_side_notes, latex,
-                              markdown_table, note_lines, read_note, to_markdown, typed_lines)
+from im2tex.pdf_notes import (Line, _image, _read, _side_by_side, _split_row, _two_problems, group_notes,
+                              join_side_notes, latex, markdown_table, note_lines, read_note, to_markdown, typed_lines)
 
 
 def test_a_note_in_parentheses_joins_the_line_on_its_row():
@@ -106,6 +106,24 @@ def test_two_problems_side_by_side_found_as_one_line_are_read_as_two():
     assert _two_problems(left + right, "1. $ x $ and $ y $", predict) is None  # no second number: one line
 
 
+def test_formulas_side_by_side_read_as_one_are_two():
+    left, right = [_stroke(10, 100, 5), _stroke(18, 100, 5)], [_stroke(40, 100, 5), _stroke(47, 100, 5), _stroke(54, 100, 5)]
+
+    def reading(a, b):
+        reads = {_image(left).size: a, _image(right).size: b}
+        return lambda images: [reads.get(images[0].size, "")]
+
+    halves = _side_by_side(left + right, r"$$u = \sin x d u = \cos x$$", reading(r"$ u = \sin x $", r"$ d u = \cos x $"))
+    assert [(line.text, line.box) for line in halves] == [(r"$$u = \sin x$$", (10, 100, 23, 105)),
+                                                          (r"$$d u = \cos x$$", (40, 100, 59, 105))]
+    # A chain's next step, formulas joined by a comma (even one the left side's reading loses) and a formula with
+    # one relation stay one line.
+    assert _side_by_side(left + right, "$$x = 2 = 5$$", reading("$ x = 2 $", "$ = 5 $")) is None
+    assert _side_by_side(left + right, r"$$\forall x > 0 , \exists y > 0$$",
+                         reading(r"$ \forall x > 0 $", r"$ \exists y > 0 $")) is None
+    assert _side_by_side(left + right, "$$x + 1 = 2 y$$", reading("$ x + 1 $", "$ = 2 y $")) is None
+
+
 def test_a_reading_with_an_unpaired_dollar_keeps_the_likeliest_mended_one():
     liked = {r"5. e ) $ \{ 0 1 \} $", r"$ F ( c ) = \{ 1 $"}  # the readings the model finds likeliest
     choose = lambda images, options: [max(options, key=lambda o: o in liked)]
@@ -115,6 +133,11 @@ def test_a_reading_with_an_unpaired_dollar_keeps_the_likeliest_mended_one():
         assert _read([_stroke(10, 100, 5)], predict) == mended
     predict = lambda images: [r"costs \$ 5 and $ x $"]  # an escaped dollar is text: nothing to mend
     assert _read([_stroke(10, 100, 5)], predict) == r"costs \$ 5 and $ x $"
+
+
+def test_a_handwritten_epsilon_is_written_as_the_hand_writes_it():
+    predict = lambda images: [r"$ \forall \epsilon > 0 , \epsilon _ { 1 } \in \epsilonx $"]
+    assert _read([_stroke(10, 100, 5)], predict) == r"$ \forall \varepsilon > 0 , \varepsilon _ { 1 } \in \epsilonx $"
 
 
 def test_a_line_at_a_page_break_is_read_once_and_whole():

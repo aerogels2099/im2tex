@@ -32,6 +32,7 @@ BINARY = {"+", "-", r"\pm", r"\times", r"\cdot", r"\rightarrow", r"\leftarrow", 
           r"\subseteq", r"\subset", r"\wedge", r"\vee", r"\oplus", r"\cup", r"\cap"}
 WORD = re.compile(r"\\[a-zA-Z]+")
 NUMBER_CELL = re.compile(r"-?[\d.,]+|-?\\frac\{[\d.]+\}\{[\d.]+\}")  # a pmf's value or probability, as read
+SIDE_GAP = 2.0  # letter heights: a gap this wide between two formulas on one row makes them two (_side_by_side)
 
 
 @dataclass
@@ -94,14 +95,15 @@ def _splits(text: str) -> bool:
 def _read(strokes, predict) -> str:
     """A line's reading. One with an unpaired $ ("$ e ) $ \\{ 0 1 \\} $", "$ F ( c ) = \\{ ...") would break its
     page's text and math, so of the readings with one $ taken out, or one added at an end, that split, the model's
-    likeliest is kept."""
+    likeliest is kept. An epsilon is written \\varepsilon, the shape a hand writes (MathWriting labels every
+    handwritten one \\epsilon, so the model reads them so)."""
     image = _image(strokes)
     text = predict([image])[0].strip()
-    if _splits(text):
-        return text
-    options = [(text[:m.start()] + text[m.end():]).strip() for m in re.finditer(r"(?<!\\)\$ ?", text)]
-    options = [o for o in options + [text + " $", "$ " + text] if _splits(o)]
-    return predict.choose([image], options)[0] if options else text
+    if not _splits(text):
+        options = [(text[:m.start()] + text[m.end():]).strip() for m in re.finditer(r"(?<!\\)\$ ?", text)]
+        options = [o for o in options + [text + " $", "$ " + text] if _splits(o)]
+        text = predict.choose([image], options)[0] if options else text
+    return re.sub(r"\\epsilon(?![a-zA-Z])", r"\\varepsilon", text)
 
 
 def _height(strokes) -> float:
@@ -166,16 +168,66 @@ def _two_problems(strokes, text: str, predict) -> list[Line] | None:
     if not any(k == "text" and LABEL.fullmatch(c.strip()) and any(m != "text" for m, _ in parts[:j])
                for j, (k, c) in enumerate(parts)):
         return None
+    for halves in _cuts(strokes, 1.0, 4):
+        texts = [as_display(_read(half, predict)) for half in halves]
+        if LABEL.match(texts[1].lstrip()):
+            return [Line(t, _union([s.box for s in half])) for t, half in zip(texts, halves)]
+    return None
+
+
+def _cuts(strokes, at_least: float, n: int):
+    """A line's strokes cut in two, left and right, at each of its n widest gaps of at least at_least letter
+    heights, widest first."""
     order = sorted(strokes, key=lambda s: s.box[0])
     gaps, edge = [], order[0].box[2]
     for k, s in enumerate(order[1:], 1):
         gaps.append((s.box[0] - edge, k))
         edge = max(edge, s.box[2])
-    for _, k in [g for g in sorted(gaps, reverse=True) if g[0] >= _height(strokes)][:4]:
-        halves = order[:k], order[k:]
+    for _, k in [g for g in sorted(gaps, reverse=True) if g[0] >= at_least * _height(strokes)][:n]:
+        yield order[:k], order[k:]
+
+
+def _formula(text: str) -> list[str] | None:
+    """A reading that is one formula and nothing else -> its tokens; else None."""
+    try:
+        parts = split_page(text)
+    except PageError:
+        return None
+    return parts[0][1].split() if len(parts) == 1 and parts[0][0] != "text" else None
+
+
+def _outside_braces(tokens: list[str]) -> list[str]:
+    """A formula's tokens that aren't in a fraction, a power, a limit or other braces."""
+    out, depth = [], 0
+    for t in tokens:
+        depth += (t == "{") - (t == "}")
+        if depth == 0 and t not in ("{", "}"):
+            out.append(t)
+    return out
+
+
+def _relations(tokens: list[str]) -> int:
+    """How many relations (=, <, \\equiv, ...) a formula has outside braces."""
+    return sum(t in RELATIONS for t in _outside_braces(tokens))
+
+
+def _side_by_side(strokes, text: str, predict) -> list[Line] | None:
+    """Formulas written side by side on one row with a wide gap between (a step's substitutions, "u = sin x" and
+    "du = cos x") read as one formula -> each on its own line: cut at the widest gaps of SIDE_GAP letter heights or
+    more, kept where both sides then read as formulas with a relation of their own, the left not running on into
+    the right (ending in a relation, an operator or a comma) and the right not going on from the left (starting
+    with a relation). A comma outside braces makes the row one formula ("b = 12k + 5, k ∈ Z"; a cut can lose the
+    comma at the end of the left side). None if it isn't such a row."""
+    tokens = _formula(text)
+    if not tokens or _relations(tokens) < 2 or "," in _outside_braces(tokens):
+        return None
+    for halves in _cuts(strokes, SIDE_GAP, 2):
         texts = [as_display(_read(half, predict)) for half in halves]
-        if LABEL.match(texts[1].lstrip()):
-            return [Line(t, _union([s.box for s in half])) for t, half in zip(texts, halves)]
+        left, right = (_formula(t) for t in texts)
+        if (left and right and _relations(left) and _relations(right)
+                and left[-1] not in RELATIONS | BINARY | {","} and right[0] not in RELATIONS):
+            return [line for t, half in zip(texts, halves)
+                    for line in _side_by_side(half, t, predict) or [Line(t, _union([s.box for s in half]))]]
     return None
 
 
@@ -197,7 +249,7 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
     likelier, a lone letter being easy to misread; in another (a pmf) each row's cells after its title are also
     read as one line (_row_image), and where that splits into as many cells, those readings are kept. A problem
     label its first title starts with ("1. m") goes on a line before it. Two problems side by side found as one
-    line are read as two (_two_problems)."""
+    line are read as two (_two_problems), and so are formulas side by side with a wide gap (_side_by_side)."""
     out = []
     for strokes in lines:
         box = _union([s.box for s in strokes])
@@ -227,7 +279,7 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
             out.append(Line(markdown_table(rows), box))
         else:
             text = as_display(_read(strokes, predict))
-            out += _two_problems(strokes, text, predict) or [Line(text, box)]
+            out += _two_problems(strokes, text, predict) or _side_by_side(strokes, text, predict) or [Line(text, box)]
     h = _height([s for strokes in lines for s in strokes])
     out = [out[k] for k in column_order([l.box for l in out], h, {k for k, l in enumerate(out) if _goes_on(l.text)},
                                         {k for k, l in enumerate(out) if LABEL.match(l.text.lstrip())})]
