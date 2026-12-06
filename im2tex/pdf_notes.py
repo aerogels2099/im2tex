@@ -33,12 +33,14 @@ BINARY = {"+", "-", r"\pm", r"\times", r"\cdot", r"\rightarrow", r"\leftarrow", 
 WORD = re.compile(r"\\[a-zA-Z]+")
 NUMBER_CELL = re.compile(r"-?[\d.,]+|-?\\frac\{[\d.]+\}\{[\d.]+\}")  # a pmf's value or probability, as read
 SIDE_GAP = 2.0  # letter heights: a gap this wide between two formulas on one row makes them two (_side_by_side)
+DOUBT = r"\color{orange}"  # a formula on a line the runs read differently: to check against the page
 
 
 @dataclass
 class Line:
     text: str
     box: tuple  # x0, y0, x1, y1 in pt, y down
+    unsure: bool = False  # the runs reading it read it differently (inference.combine): worth checking
 
 
 def _union(boxes):
@@ -75,7 +77,7 @@ def join_side_notes(lines: list[Line]) -> list[Line]:
         host = out[m].text
         if host.startswith("$$") and host.endswith("$$"):
             host = "$" + host[2:-2] + "$"
-        out[m] = Line(host + " " + note.text.strip(), _union([out[m].box, note.box]))
+        out[m] = Line(host + " " + note.text.strip(), _union([out[m].box, note.box]), out[m].unsure or note.unsure)
         del out[k]
     return out
 
@@ -92,8 +94,9 @@ def _splits(text: str) -> bool:
     return True
 
 
-def _read(strokes, predict) -> str:
-    """A line's reading. One with an unpaired $ ("$ e ) $ \\{ 0 1 \\} $", "$ F ( c ) = \\{ ...") would break its
+def _read(strokes, predict) -> tuple[str, bool]:
+    """A line's reading, and whether it is unsure: the runs reading it (a predictor from inference.combine) read it
+    differently. One with an unpaired $ ("$ e ) $ \\{ 0 1 \\} $", "$ F ( c ) = \\{ ...") would break its
     page's text and math, so of the readings with one $ taken out, or one added at an end, that split, the model's
     likeliest is kept. A line read as just two formulas with the word "a" between them ("$ x $ a $ y $") is one
     formula whose +, =, or other sign was read as a letter (all 3 such lines in the labelled notes), so it
@@ -101,7 +104,8 @@ def _read(strokes, predict) -> str:
     epsilon is written \\varepsilon, the shape a hand writes (MathWriting labels every handwritten one
     \\epsilon, so the model reads them so)."""
     image = _image(strokes)
-    text = predict([image])[0].strip()
+    text, unsure = predict.doubts([image])[0] if hasattr(predict, "doubts") else (predict([image])[0], False)
+    text = text.strip()
     if not _splits(text):
         options = [(text[:m.start()] + text[m.end():]).strip() for m in re.finditer(r"(?<!\\)\$ ?", text)]
         options = [o for o in options + [text + " $", "$ " + text] if _splits(o)]
@@ -109,7 +113,13 @@ def _read(strokes, predict) -> str:
     if two := re.fullmatch(r"\$ ([^$]+) \$ a \$ ([^$]+) \$", text):
         signs = ["+", "-", "=", r"\cdot", r"\approx"]
         text = predict.choose([image], [f"$ {two[1]} {s} {two[2]} $" for s in signs])[0]
-    return re.sub(r"\\epsilon(?![a-zA-Z])", r"\\varepsilon", text)
+    return re.sub(r"\\epsilon(?![a-zA-Z])", r"\\varepsilon", text), unsure
+
+
+def _line(strokes, predict) -> Line:
+    """Strokes -> their Line: read (_read), as a display formula if it is all math."""
+    text, unsure = _read(strokes, predict)
+    return Line(as_display(text), _union([s.box for s in strokes]), unsure)
 
 
 def _height(strokes) -> float:
@@ -175,9 +185,9 @@ def _two_problems(strokes, text: str, predict) -> list[Line] | None:
                for j, (k, c) in enumerate(parts)):
         return None
     for halves in _cuts(strokes, 1.0, 4):
-        texts = [as_display(_read(half, predict)) for half in halves]
-        if LABEL.match(texts[1].lstrip()):
-            return [Line(t, _union([s.box for s in half])) for t, half in zip(texts, halves)]
+        found = [_line(half, predict) for half in halves]
+        if LABEL.match(found[1].text.lstrip()):
+            return found
     return None
 
 
@@ -228,12 +238,11 @@ def _side_by_side(strokes, text: str, predict) -> list[Line] | None:
     if not tokens or _relations(tokens) < 2 or "," in _outside_braces(tokens):
         return None
     for halves in _cuts(strokes, SIDE_GAP, 2):
-        texts = [as_display(_read(half, predict)) for half in halves]
-        left, right = (_formula(t) for t in texts)
+        found = [_line(half, predict) for half in halves]
+        left, right = (_formula(l.text) for l in found)
         if (left and right and _relations(left) and _relations(right)
                 and left[-1] not in RELATIONS | BINARY | {","} and right[0] not in RELATIONS):
-            return [line for t, half in zip(texts, halves)
-                    for line in _side_by_side(half, t, predict) or [Line(t, _union([s.box for s in half]))]]
+            return [line for l, half in zip(found, halves) for line in _side_by_side(half, l.text, predict) or [l]]
     return None
 
 
@@ -260,7 +269,7 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
     for strokes in lines:
         box = _union([s.box for s in strokes])
         if isinstance(strokes, Table):
-            rows = [[_read(c, predict) if c else "" for c in row] for row in strokes.rows]
+            rows = [[_read(c, predict)[0] if c else "" for c in row] for row in strokes.rows]
             body = [(r, j) for r in range(1, len(rows)) for j, c in enumerate(rows[r]) if strokes.rows[r][j]]
             if hasattr(predict, "choose") and sum(rows[r][j].strip("$ ") in ("T", "F") for r, j in body) >= 0.4 * len(body):
                 for (r, j), v in zip(body, predict.choose([_image(strokes.rows[r][j]) for r, j in body], ["T", "F"])):
@@ -275,8 +284,7 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
                 values = [re.sub(r"[\s$]", "", c) for row in rows for c in row[1:] if c]
                 if len(rows) == 2 and sum(bool(NUMBER_CELL.fullmatch(v)) for v in values) < 0.6 * len(values):
                     for row in strokes.rows:  # two rows of something else that lined up: lines after all
-                        row_strokes = [s for c in row for s in c]
-                        out.append(Line(as_display(_read(row_strokes, predict)), _union([s.box for s in row_strokes])))
+                        out.append(_line([s for c in row for s in c], predict))
                     continue
             m = LABEL.match(rows[0][0])
             if m and rows[0][0][m.end():m.end() + 1] in (" ", ""):
@@ -284,8 +292,8 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
                 rows[0][0] = rows[0][0][m.end():].strip()
             out.append(Line(markdown_table(rows), box))
         else:
-            text = as_display(_read(strokes, predict))
-            out += _two_problems(strokes, text, predict) or _side_by_side(strokes, text, predict) or [Line(text, box)]
+            line = _line(strokes, predict)
+            out += _two_problems(strokes, line.text, predict) or _side_by_side(strokes, line.text, predict) or [line]
     h = _height([s for strokes in lines for s in strokes])
     out = [out[k] for k in column_order([l.box for l in out], h, {k for k, l in enumerate(out) if _goes_on(l.text)},
                                         {k for k, l in enumerate(out) if LABEL.match(l.text.lstrip())})]
@@ -476,24 +484,30 @@ def _text(words: str) -> str:
     return "\\text{" + re.sub(r"([{}&%#_$])", r"\\\1", words) + "}"
 
 
-def _aligned(rows: list[tuple[list[str], int | None, str | None]]) -> str:
-    """Rows (tokens, where the row aligns or None, reason or None) -> one centered block aligned at the relations,
-    reasons in a column of their own; one row without a reason as it is."""
+def _doubt(source: str, unsure: bool) -> str:
+    """A formula's source, colored to be checked if unsure: every cell of an aligned row, a cell ending a color."""
+    return DOUBT + " " + source.replace("&", "&" + DOUBT + " ") if unsure else source
+
+
+def _aligned(rows: list[tuple[list[str], int | None, str | None, bool]]) -> str:
+    """Rows (tokens, where the row aligns or None, reason or None, unsure) -> one centered block aligned at the
+    relations, reasons in a column of their own; one row without a reason as it is."""
     if len(rows) == 1 and not rows[0][2]:
-        return "$$\n" + latex(rows[0][0]) + "\n$$"
+        return "$$\n" + _doubt(latex(rows[0][0]), rows[0][3]) + "\n$$"
     out = []
-    for t, i, reason in rows:
-        line = latex(t[:i] + ["&"] + t[i:] if i is not None else t + ["&"])
+    for t, i, reason, unsure in rows:
+        line = _doubt(latex(t[:i] + ["&"] + t[i:] if i is not None else t + ["&"]), unsure)
         if reason:
             line += " && " + _text(reason)
         out.append(line)
     return "$$\n\\begin{aligned}\n" + " \\\\\n".join(out) + "\n\\end{aligned}\n$$"
 
 
-def _steps(steps: list[tuple[str, list[str], str]]) -> str:
-    """A proof's steps (number or "", tokens, reason) -> one centered table: the numbers, the statements lined up
-    on their left, the reasons in a column of their own."""
-    rows = [(_text(n) + "\\quad " if n else "") + "& " + latex(t) + " && " + _text(reason) for n, t, reason in steps]
+def _steps(steps: list[tuple[str, list[str], str, bool]]) -> str:
+    """A proof's steps (number or "", tokens, reason, unsure) -> one centered table: the numbers, the statements
+    lined up on their left, the reasons in a column of their own."""
+    rows = [(_text(n) + "\\quad " if n else "") + "& " + _doubt(latex(t), unsure) + " && " + _text(reason)
+            for n, t, reason, unsure in steps]
     return "$$\n\\begin{aligned}\n" + " \\\\\n".join(rows) + "\n\\end{aligned}\n$$"
 
 
@@ -503,27 +517,29 @@ def _substitution(t: list[str]) -> bool:
     return bool(i) and t[i] == "=" and re.fullmatch(r"d?[a-z]", "".join(t[:i])) is not None
 
 
-def _display(rows: list[tuple[list[str], str | None]]) -> str:
-    """A solution's display rows (tokens, reason or None) -> centered blocks: the rows aligned at their first
-    relation, a row without one joined to the "= ..." row under it as in typeset solutions ("expr &= a \\\\ &= b")
-    or else centered by itself (nothing goes on from it), reasons such as "(De Morgan's Law)" in a column of their
-    own; rows with no relation at all are just centered, together. A substitution written between two steps of
-    a chain ("du = -\\sin x" before "= -\\int ...") goes after the block, the chain unbroken."""
+def _display(rows: list[tuple[list[str], str | None, bool]]) -> str:
+    """A solution's display rows (tokens, reason or None, unsure) -> centered blocks: the rows aligned at their
+    first relation, a row without one joined to the "= ..." row under it as in typeset solutions ("expr &= a \\\\
+    &= b") or else centered by itself (nothing goes on from it), reasons such as "(De Morgan's Law)" in a column of
+    their own; rows with no relation at all are just centered, together. A substitution written between two steps
+    of a chain ("du = -\\sin x" before "= -\\int ...") goes after the block, the chain unbroken. An unsure row is
+    colored (DOUBT), and so is one it is joined to."""
     aside, kept = [], []
     for k, row in enumerate(rows):
-        after = next((t for t, _ in rows[k + 1:] if not _substitution(t)), None)
+        after = next((t for t, *_ in rows[k + 1:] if not _substitution(t)), None)
         (aside if kept and _substitution(row[0]) and after and after[0] == "=" else kept).append(row)
     if aside:
         return _display(kept) + "\n\n" + _display(aside)
-    joined = []  # (tokens, where the row aligns or None, reason or None)
-    for t, reason in rows:
+    joined = []  # (tokens, where the row aligns or None, reason or None, unsure)
+    for t, reason, unsure in rows:
         i = _align_at(t)
         if joined and joined[-1][1] is None and i == 0 and not (joined[-1][2] and reason):
-            first, _, why = joined.pop()
-            t, i, reason = first + t, len(first), reason or why
-        joined.append((t, i, reason))
-    if len(joined) > 1 and all(i is None and not reason for _, i, reason in joined):
-        return "$$\n\\begin{gathered}\n" + " \\\\\n".join(latex(t) for t, _, _ in joined) + "\n\\end{gathered}\n$$"
+            first, _, why, doubt = joined.pop()
+            t, i, reason, unsure = first + t, len(first), reason or why, unsure or doubt
+        joined.append((t, i, reason, unsure))
+    if len(joined) > 1 and all(i is None and not reason for _, i, reason, _ in joined):
+        return ("$$\n\\begin{gathered}\n" + " \\\\\n".join(_doubt(latex(t), unsure) for t, _, _, unsure in joined)
+                + "\n\\end{gathered}\n$$")
     blocks, run = [], []
     for row in joined + [None]:
         if row is None or row[1] is None and not row[2]:
@@ -537,14 +553,15 @@ def _display(rows: list[tuple[list[str], str | None]]) -> str:
     return "\n\n".join(blocks)
 
 
-def _inline(text: str) -> str:
-    """A written line with words: its math written compactly between $ signs (no space inside them)."""
+def _inline(text: str, unsure: bool = False) -> str:
+    """A written line with words: its math written compactly between $ signs (no space inside them), colored to be
+    checked if unsure."""
     try:
         parts = split_page(text)
     except PageError:
         return text
-    return "".join(c if k == "text" else f"${latex(c.split())}$" if k == "inline" else f"$${latex(c.split())}$$"
-                   for k, c in parts)
+    return "".join(c if k == "text" else f"${_doubt(latex(c.split()), unsure)}$" if k == "inline"
+                   else f"$${_doubt(latex(c.split()), unsure)}$$" for k, c in parts)
 
 
 def _label_out(text: str) -> str:
@@ -594,21 +611,21 @@ def _kind(text: str):
     return "text", None
 
 
-def _words(text: str) -> str:
+def _words(text: str, unsure: bool = False) -> str:
     """A written line of words, starting a paragraph: a problem label it starts with in bold like those above
     formulas ("**3.** No"), and kept from reading as a Markdown list item, heading or quote."""
     m = LABEL.match(text)
     if m and text[m.end():m.end() + 1] == " ":
-        return f"**{m.group()}** " + _inline(text[m.end():].strip())
-    return _escape(_inline(text))
+        return f"**{m.group()}** " + _inline(text[m.end():].strip(), unsure)
+    return _escape(_inline(text, unsure))
 
 
-def to_markdown(title: str | None, date: str | None, lines: list[str]) -> str:
+def to_markdown(title: str | None, date: str | None, lines: list[str], unsure=frozenset()) -> str:
     """A note -> Markdown laid out like a typeset solution: the title as a heading and the date under it; words
     left-aligned, each written line a paragraph of its own except that a wrapped sentence stays one; formulas
     displayed and centered, consecutive ones (one solution's steps) in one block aligned at their relations; a
     problem label in bold, before a formula on a line of its own above it; a proof's numbered steps with their
-    reasons one table."""
+    reasons one table. The math of the lines numbered in unsure is colored (DOUBT), to be checked."""
     blocks = [f"# {title or date or 'Untitled'}"] + ([f"*{date}*"] if title and date else [])
     rows, steps, para, last = [], [], [], None  # pending display rows, proof steps, paragraph lines; para's last line
 
@@ -623,11 +640,12 @@ def to_markdown(title: str | None, date: str | None, lines: list[str]) -> str:
             blocks.append(_steps(steps))
             steps.clear()
 
-    for text in lines:
+    for n, text in enumerate(lines):
         if text.startswith("|"):  # a table, already Markdown
             flush()
             blocks.append(_inline(text))
             continue
+        doubt = n in unsure
         text = _label_out(text)
         kind, parts = _kind(text)
         if kind == "display" and steps and parts[1] and _align_at(parts[0]) is None:
@@ -638,22 +656,22 @@ def to_markdown(title: str | None, date: str | None, lines: list[str]) -> str:
                 flush()
             if problem:
                 blocks.append(f"**{' '.join(problem)}**")
-            steps.append((number, parts[1], parts[2]))
+            steps.append((number, parts[1], parts[2], doubt))
         elif kind == "display":
             if para or steps or rows and _align_at(parts[0]) is None and _align_at(rows[-1][0]) == 0:
                 flush()  # after words or a proof, or a new expression after a chain of = steps: a new solution
-            rows.append(parts)
+            rows.append((*parts, doubt))
         elif kind == "label":
             flush()
             blocks.append(f"**{parts[0]}**")
             if parts[1]:
-                rows.append((parts[1], None))
+                rows.append((parts[1], None, doubt))
         elif para and _continues(last, text):
-            para.append(_inline(text))
+            para.append(_inline(text, doubt))
             last = text
         else:
             flush()
-            para.append(_words(text))
+            para.append(_words(text, doubt))
             last = text
     flush()
     return "\n\n".join(blocks) + "\n"
@@ -720,4 +738,4 @@ def read_note(pdf, pages: list[int], predict, assets: Path, link: str) -> tuple[
     for text, box in sorted(placed, key=lambda p: p[1][1], reverse=True):
         at = next((k for k, l in enumerate(lines) if l.box[1] >= box[1]), len(lines))
         lines.insert(at, Line(text, box))
-    return title, to_markdown(title, date, [l.text for l in lines])
+    return title, to_markdown(title, date, [l.text for l in lines], {k for k, l in enumerate(lines) if l.unsure})

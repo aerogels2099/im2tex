@@ -7,8 +7,8 @@ from PIL import Image
 
 from im2tex.ink import PdfStroke
 from im2tex.pdf_notes import (Line, _image, _read, _side_by_side, _split_row, _two_problems, group_notes,
-                              join_side_notes, latex, markdown_table, note_lines, read_note, read_page, to_markdown,
-                              typed_lines)
+                              join_side_notes, latex, markdown_table, note_lines, read_lines, read_note, read_page,
+                              to_markdown, typed_lines)
 
 
 def test_a_note_in_parentheses_joins_the_line_on_its_row():
@@ -79,6 +79,16 @@ def test_a_proofs_numbered_steps_are_one_table():
         "\\end{aligned}\n$$\n\n$$\nx = 1\n$$\n")
 
 
+def test_the_math_of_lines_the_runs_read_differently_is_colored_to_check():
+    lines = [r"$$\int _ { 0 } ^ { 1 } x d x$$", r"$$= \frac { 1 } { 2 }$$", "$$= 3$$", "So $ x = 1 $ here",
+             r"1. $ r \vee s $ (premise b)", "$$y$$"]
+    assert to_markdown("T", None, lines, {1, 3, 4, 5}) == (  # the first row is joined to an unsure one
+        "# T\n\n$$\n\\begin{aligned}\n\\color{orange} \\int_0^1 xdx &\\color{orange} = \\frac{1}{2} \\\\\n&= 3\n"
+        "\\end{aligned}\n$$\n\nSo $\\color{orange} x = 1$ here\n\n"
+        "$$\n\\begin{aligned}\n\\text{1.}\\quad & \\color{orange} r \\vee s && \\text{(premise b)}\n\\end{aligned}\n$$"
+        "\n\n$$\n\\color{orange} y\n$$\n")
+
+
 def test_a_table_row_read_as_one_line_splits_at_its_commas():
     assert _split_row(r"$ - 5 , - 4 , \frac { 1 } { 3 , 6 } $", 3) == [
         "$ - 5 $", "$ - 4 $", r"$ \frac { 1 } { 3 , 6 } $"]
@@ -131,24 +141,31 @@ def test_a_reading_with_an_unpaired_dollar_keeps_the_likeliest_mended_one():
     for read, mended in ((r"5. $ e ) $ \{ 0 1 \} $", r"5. e ) $ \{ 0 1 \} $"), (r"$ F ( c ) = \{ 1", r"$ F ( c ) = \{ 1 $")):
         predict = lambda images: [read]
         predict.choose = choose
-        assert _read([_stroke(10, 100, 5)], predict) == mended
+        assert _read([_stroke(10, 100, 5)], predict)[0] == mended
     predict = lambda images: [r"costs \$ 5 and $ x $"]  # an escaped dollar is text: nothing to mend
-    assert _read([_stroke(10, 100, 5)], predict) == r"costs \$ 5 and $ x $"
+    assert _read([_stroke(10, 100, 5)], predict)[0] == r"costs \$ 5 and $ x $"
 
 
 def test_a_sign_read_as_the_word_a_between_two_formulas_can_be_one_formula_again():
     seen = []
     predict = lambda images: [r"$ x = 1 $ a $ 2 $"]
     predict.choose = lambda images, options: seen.extend(options) or [options[3]]
-    assert _read([_stroke(10, 100, 5)], predict) == r"$ x = 1 \cdot 2 $"
+    assert _read([_stroke(10, 100, 5)], predict)[0] == r"$ x = 1 \cdot 2 $"
     assert seen == [r"$ x = 1 + 2 $", r"$ x = 1 - 2 $", r"$ x = 1 = 2 $", r"$ x = 1 \cdot 2 $", r"$ x = 1 \approx 2 $"]
     predict = lambda images: [r"a $ x $ a $ y $"]  # more than the two formulas and the a: left as read
-    assert _read([_stroke(10, 100, 5)], predict) == r"a $ x $ a $ y $"
+    assert _read([_stroke(10, 100, 5)], predict)[0] == r"a $ x $ a $ y $"
+
+
+def test_a_line_the_runs_read_differently_is_unsure():
+    predict = lambda images: ["$ x $"]
+    assert read_lines([[_stroke(10, 100, 5)]], predict) == [Line("$$x$$", (10, 100, 15, 105), False)]
+    predict.doubts = lambda images: [("$ x $", True)]
+    assert read_lines([[_stroke(10, 100, 5)]], predict) == [Line("$$x$$", (10, 100, 15, 105), True)]
 
 
 def test_a_handwritten_epsilon_is_written_as_the_hand_writes_it():
     predict = lambda images: [r"$ \forall \epsilon > 0 , \epsilon _ { 1 } \in \epsilonx $"]
-    assert _read([_stroke(10, 100, 5)], predict) == r"$ \forall \varepsilon > 0 , \varepsilon _ { 1 } \in \epsilonx $"
+    assert _read([_stroke(10, 100, 5)], predict)[0] == r"$ \forall \varepsilon > 0 , \varepsilon _ { 1 } \in \epsilonx $"
 
 
 def test_a_line_at_a_page_break_is_read_once_and_whole():

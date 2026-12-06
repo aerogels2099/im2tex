@@ -94,5 +94,35 @@ def load_predictor(run: str = "run7", device: str = "cuda", beams: int = 1, both
         return [max(options, key=lambda o: mean_logp(x, o)) for x in
                 (preprocess(im, args["max_h"], args["max_w"]) for im in images)]
 
+    def logp(images, texts):
+        """-> each reading's mean token log-probability for its image, the measure choose goes by."""
+        return [mean_logp(preprocess(im, args["max_h"], args["max_w"]), t) for im, t in zip(images, texts)]
+
     predict.choose = choose
+    predict.logp = logp
+    return predict
+
+
+def combine(*predictors):
+    """Predictors of several runs -> one that reads each image with all of them: where they read it differently, it
+    keeps the reading whose mean token log-probability summed over them all is highest. predict.doubts(images) ->
+    (reading, whether they differed) pairs, a mark of readings worth checking; choose sums the same way."""
+    def doubts(images):
+        out = []
+        for im, reads in zip(images, zip(*(p(images) for p in predictors))):
+            options = list(dict.fromkeys(reads))
+            if len(options) == 1:
+                out.append((options[0], False))
+                continue
+            scores = [sum(s) for s in zip(*(p.logp([im] * len(options), options) for p in predictors))]
+            out.append((options[scores.index(max(scores))], True))
+        return out
+
+    def predict(images):
+        return [text for text, _ in doubts(images)]
+
+    def choose(images, options):
+        return [max(options, key=lambda o: sum(p.logp([im], [o])[0] for p in predictors)) for im in images]
+
+    predict.doubts, predict.choose = doubts, choose
     return predict

@@ -33,8 +33,24 @@ def test_predictor_loads_a_run_and_returns_one_string_per_image(tmp_path, monkey
         ImageDraw.Draw(im).line((10, 20, w - 10, 20), fill="black", width=3)
         images.append(im)
     for beams in (1, 3):
-        out = inference.load_predictor("tiny", device="cpu", beams=beams)(images)
+        predict = inference.load_predictor("tiny", device="cpu", beams=beams)
+        out = predict(images)
         assert len(out) == 2 and all(isinstance(s, str) for s in out)
+        assert all(isinstance(v, float) and v <= 0 for v in predict.logp(images, out))
+
+
+def test_runs_read_together_keep_the_reading_likeliest_to_all_and_mark_where_they_differ():
+    def run(reads, likes):  # reads each image as reads[image]; a reading's mean log-prob is likes[reading]
+        predict = lambda images: [reads[im] for im in images]
+        predict.logp = lambda images, texts: [likes[t] for t in texts]
+        return predict
+
+    a = run({"one": "x", "two": "y"}, {"x": -0.1, "y": -1.0, "z": -0.4})
+    b = run({"one": "x", "two": "z"}, {"x": -0.2, "y": -0.2, "z": -0.9})
+    both = inference.combine(a, b)
+    assert both.doubts(["one", "two"]) == [("x", False), ("y", True)]  # y: -1.0 - 0.2 beats z: -0.4 - 0.9
+    assert both(["two"]) == ["y"]
+    assert both.choose(["one"], ["x", "z"]) == ["x"]
 
 
 def test_both_sizes_keeps_the_surer_reading_stops_loops_and_reads_unenlarged_images_once(tmp_path, monkeypatch):

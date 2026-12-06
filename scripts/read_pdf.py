@@ -3,9 +3,10 @@ line of writing is found from the strokes, drawn like the training data and read
 becomes a display formula ($$...$$). Page by page, typed text and pasted pictures are not read and a drawing is
 a line [figure]. With --markdown,
 each note becomes a Markdown file: its typed title and date on top, its pages joined (lines cut by a page break
-read whole), pictures such as printouts saved beside it where they sit.
+read whole), pictures such as printouts saved beside it where they sit. Each line is read by two runs together
+(inference.combine); in the Markdown the math of a line they read differently is orange, to check.
 
-    python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run7] [--beams 4] [--cpu] [--jsonl pages.jsonl]
+    python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run7+run8] [--beams 4] [--cpu] [--jsonl pages.jsonl]
     python scripts/read_pdf.py notes.pdf --markdown notes/ [--pages 3-6]
 """
 import argparse
@@ -17,7 +18,7 @@ import pypdfium2 as pdfium
 import torch
 
 from im2tex.gpu import cap_memory
-from im2tex.inference import load_predictor
+from im2tex.inference import combine, load_predictor
 from im2tex.pdf_notes import group_notes, read_note, read_page
 
 
@@ -36,7 +37,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("pdf", type=Path)
     ap.add_argument("--pages", nargs="*", default=[], help="page numbers or ranges like 5-7 (default: all)")
-    ap.add_argument("--run", default="run7", help="training run whose best checkpoint to use")
+    ap.add_argument("--run", default="run7+run8",
+                    help="training run whose best checkpoint to use, or runs joined by + to read with together")
     ap.add_argument("--beams", type=int, default=4, help="beam search width (1 = greedy, faster, less accurate)")
     ap.add_argument("--cpu", action="store_true", help="run on the CPU, e.g. while the GPU is training")
     ap.add_argument("--jsonl", type=Path, help="also write one {\"page\", \"text\"} row per page here")
@@ -46,7 +48,7 @@ if __name__ == "__main__":
     device = "cpu" if args.cpu or not torch.cuda.is_available() else "cuda"
     if device == "cuda":
         cap_memory()
-    predict = load_predictor(args.run, device=device, beams=args.beams, lines=True)
+    predict = combine(*(load_predictor(run, device=device, beams=args.beams, lines=True) for run in args.run.split("+")))
     pdf = pdfium.PdfDocument(args.pdf)
     pages = page_numbers(args.pages, len(pdf))
     if args.markdown:
