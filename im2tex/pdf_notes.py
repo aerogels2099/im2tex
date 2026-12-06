@@ -95,14 +95,20 @@ def _splits(text: str) -> bool:
 def _read(strokes, predict) -> str:
     """A line's reading. One with an unpaired $ ("$ e ) $ \\{ 0 1 \\} $", "$ F ( c ) = \\{ ...") would break its
     page's text and math, so of the readings with one $ taken out, or one added at an end, that split, the model's
-    likeliest is kept. An epsilon is written \\varepsilon, the shape a hand writes (MathWriting labels every
-    handwritten one \\epsilon, so the model reads them so)."""
+    likeliest is kept. A line read as just two formulas with the word "a" between them ("$ x $ a $ y $") is one
+    formula whose +, =, or other sign was read as a letter (all 3 such lines in the labelled notes), so it
+    becomes one formula with the sign the model finds likeliest (it would keep its own reading if asked). An
+    epsilon is written \\varepsilon, the shape a hand writes (MathWriting labels every handwritten one
+    \\epsilon, so the model reads them so)."""
     image = _image(strokes)
     text = predict([image])[0].strip()
     if not _splits(text):
         options = [(text[:m.start()] + text[m.end():]).strip() for m in re.finditer(r"(?<!\\)\$ ?", text)]
         options = [o for o in options + [text + " $", "$ " + text] if _splits(o)]
         text = predict.choose([image], options)[0] if options else text
+    if two := re.fullmatch(r"\$ ([^$]+) \$ a \$ ([^$]+) \$", text):
+        signs = ["+", "-", "=", r"\cdot", r"\approx"]
+        text = predict.choose([image], [f"$ {two[1]} {s} {two[2]} $" for s in signs])[0]
     return re.sub(r"\\epsilon(?![a-zA-Z])", r"\\varepsilon", text)
 
 

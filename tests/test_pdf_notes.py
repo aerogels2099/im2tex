@@ -136,6 +136,16 @@ def test_a_reading_with_an_unpaired_dollar_keeps_the_likeliest_mended_one():
     assert _read([_stroke(10, 100, 5)], predict) == r"costs \$ 5 and $ x $"
 
 
+def test_a_sign_read_as_the_word_a_between_two_formulas_can_be_one_formula_again():
+    seen = []
+    predict = lambda images: [r"$ x = 1 $ a $ 2 $"]
+    predict.choose = lambda images, options: seen.extend(options) or [options[3]]
+    assert _read([_stroke(10, 100, 5)], predict) == r"$ x = 1 \cdot 2 $"
+    assert seen == [r"$ x = 1 + 2 $", r"$ x = 1 - 2 $", r"$ x = 1 = 2 $", r"$ x = 1 \cdot 2 $", r"$ x = 1 \approx 2 $"]
+    predict = lambda images: [r"a $ x $ a $ y $"]  # more than the two formulas and the a: left as read
+    assert _read([_stroke(10, 100, 5)], predict) == r"a $ x $ a $ y $"
+
+
 def test_a_handwritten_epsilon_is_written_as_the_hand_writes_it():
     predict = lambda images: [r"$ \forall \epsilon > 0 , \epsilon _ { 1 } \in \epsilonx $"]
     assert _read([_stroke(10, 100, 5)], predict) == r"$ \forall \varepsilon > 0 , \varepsilon _ { 1 } \in \epsilonx $"
