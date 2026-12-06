@@ -18,10 +18,10 @@ date on its first page) becomes a `.md` file: its typed title as the heading wit
 joined so that a line cut by a page break is read whole, and printouts, other pictures and drawings saved in
 `pictures/` and shown where they sit (an attached file is named, as the PDF doesn't hold it). Formulas are
 displayed centered, the steps of one solution in one block aligned at their `=`, problem numbers in bold, a
-proof's numbered steps and reasons in one table. Each line is read by two trained runs, `run7` and `run8`
+proof's numbered steps and reasons in one table. Each line is read by two trained runs, `run8` and `run9`
 (`--run` picks others, or one); where they differ, the reading both find likelier is kept and its math is shown in
-orange, worth checking against the page (on the notes it was tested on, half the wrongly read formulas sit on the
-quarter of lines that are orange).
+orange, worth checking against the page (with `run7` and `run8` on the notes they were tested on, half the wrongly
+read formulas sat on the quarter of lines that were orange).
 
 ## Setup (WSL2 Ubuntu 24.04, no sudo)
 
@@ -96,13 +96,16 @@ python scripts/train.py --run run7 --init ~/im2tex-data/runs/run6/best.pt --step
     --repeat iam=30 mixed_lines=2 gnhk=30 ink_pages=50 --compile
 python scripts/train.py --run run8 --init ~/im2tex-data/runs/run7/best.pt --steps 50000 --lr 1e-4 --warmup 1000 \
     --repeat iam=30 mixed_lines=2 gnhk=30 ink_pages=50 iam_ondb=15 --compile
+python scripts/train.py --run run9 --init ~/im2tex-data/runs/run8/best.pt --steps 50000 --lr 1e-4 --warmup 1000 \
+    --repeat iam=30 mixed_lines=2 gnhk=30 ink_pages=50 iam_ondb=15 --compile
 ```
 
-`predict.py` uses `run7` by default, `read_pdf.py` `run7` and `run8` together. `run2` to `run8` each train the
+`predict.py` uses `run7` by default, `read_pdf.py` `run8` and `run9` together. `run2` to `run9` each train the
 previous run's best weights 50k more steps at a lower learning rate (~3.5 h each). HME100K was added to the shards
 before `run3`, the lines (IAM and mixed) before `run4`, which grows the vocabulary by the `<line>` token, GNHK's
-lines before `run5`, your own pages before `run6`, more of them before `run7`, and IAM-OnDB's lines before `run8`
-(better at words, a little worse at formulas than `run7`).
+lines before `run5`, your own pages before `run6`, more of them before `run7`, IAM-OnDB's lines before `run8`
+(better at words, a little worse at formulas than `run7`), and the pages set aside to test the earlier runs before
+`run9`.
 
 Resumable: rerunning the same `--run` continues from `runs/<run>/last.pt` (saved every 1000 steps).
 Logs go to `runs/<run>/log.jsonl`; `best.pt` is the checkpoint with the best validation exact match on formulas,

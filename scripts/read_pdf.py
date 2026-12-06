@@ -6,7 +6,7 @@ each note becomes a Markdown file: its typed title and date on top, its pages jo
 read whole), pictures such as printouts saved beside it where they sit. Each line is read by two runs together
 (inference.combine); in the Markdown the math of a line they read differently is orange, to check.
 
-    python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run7+run8] [--beams 4] [--cpu] [--jsonl pages.jsonl]
+    python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run8+run9] [--beams 4] [--cpu] [--jsonl pages.jsonl]
     python scripts/read_pdf.py notes.pdf --markdown notes/ [--pages 3-6]
 """
 import argparse
@@ -37,7 +37,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("pdf", type=Path)
     ap.add_argument("--pages", nargs="*", default=[], help="page numbers or ranges like 5-7 (default: all)")
-    ap.add_argument("--run", default="run7+run8",
+    ap.add_argument("--run", default="run8+run9",
                     help="training run whose best checkpoint to use, or runs joined by + to read with together")
     ap.add_argument("--beams", type=int, default=4, help="beam search width (1 = greedy, faster, less accurate)")
     ap.add_argument("--cpu", action="store_true", help="run on the CPU, e.g. while the GPU is training")
