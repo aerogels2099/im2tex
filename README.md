@@ -20,10 +20,10 @@ joined so that a line cut by a page break is read whole, and printouts, other pi
 `pictures/` and shown where they sit (an attached file is named, as the PDF doesn't hold it). Formulas are
 displayed centered, the steps of one solution in one block aligned at their `=`, problem numbers in bold, a
 proof's numbered steps and reasons in one table. Each line is read by the trained run `run10` and checked by
-`run8`, which reads it too (`--run` and `--check` pick others; `--run run8+run9` reads with both, keeping the
-reading they find likelier); where they differ, the line's math is shown in orange, worth checking against the
-page (on the pages set aside to test them, two thirds of `run10`'s wrongly read formulas sat on the 3 in 10 lines
-that were orange). With `--labels transcriptions/` (pages transcribed
+`run8` and `run9`, which read it too (`--run` and `--check` pick others; `--run run8+run9` reads with both,
+keeping the reading they find likelier); where any of them differs, the line's math is shown in orange, worth
+checking against the page (on the pages set aside to test them, three quarters of `run10`'s wrongly read formulas
+sat on the 36 in 100 lines that were orange). With `--labels transcriptions/` (pages transcribed
 as for teaching it your handwriting, below), a note whose pages with writing are all transcribed takes its lines
 from them, the reading only placing them among its pictures.
 
@@ -108,7 +108,7 @@ python scripts/train.py --run run10 --init ~/im2tex-data/runs/run9/best.pt --ste
     --repeat iam=30 mixed_lines=2 gnhk=30 ink_pages=50 iam_ondb=15 --compile
 ```
 
-`predict.py` uses `run7` by default, `read_pdf.py` `run10` checked by `run8`. `run2` to `run10` each train the
+`predict.py` uses `run7` by default, `read_pdf.py` `run10` checked by `run8` and `run9`. `run2` to `run10` each train the
 previous run's best weights 50k more steps at a lower learning rate (~3.5 h each). HME100K was added to the shards
 before `run3`, the lines (IAM and mixed) before `run4`, which grows the vocabulary by the `<line>` token, GNHK's
 lines before `run5`, your own pages before `run6`, more of them before `run7`, IAM-OnDB's lines before `run8`

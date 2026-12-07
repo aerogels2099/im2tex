@@ -4,13 +4,13 @@ becomes a display formula ($$...$$). Page by page, typed text and pasted picture
 a line [figure]. With --markdown,
 each note becomes a Markdown file: its typed title and date on top, its pages joined (lines cut by a page break
 read whole), pictures such as printouts saved beside it where they sit. Each line is read by one run and checked
-by another that reads it too (inference.check_with); in the Markdown the math of a line they read differently is
-orange, to check. Runs joined by + read together (inference.combine), keeping the reading they find likeliest.
+by others that read it too (inference.check_with); in the Markdown the math of a line any of them reads differently
+is orange, to check. Runs joined by + read together (inference.combine), keeping the reading they find likeliest.
 With --labels,
 a note whose pages with writing are all transcribed (as for training: ...p<page number>.txt in the page format)
 takes its lines from the transcriptions, the reading only placing them.
 
-    python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run10] [--check run8] [--beams 4] [--cpu] \
+    python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run10] [--check run8 run9] [--beams 4] [--cpu] \
         [--jsonl pages.jsonl]
     python scripts/read_pdf.py notes.pdf --markdown notes/ [--pages 3-6] [--labels transcriptions/]
 """
@@ -44,7 +44,7 @@ if __name__ == "__main__":
     ap.add_argument("--pages", nargs="*", default=[], help="page numbers or ranges like 5-7 (default: all)")
     ap.add_argument("--run", default="run10",
                     help="training run whose best checkpoint to use, or runs joined by + to read with together")
-    ap.add_argument("--check", nargs="*", default=["run8"],
+    ap.add_argument("--check", nargs="*", default=["run8", "run9"],
                     help="runs that read each line too, only to mark it orange where they read it differently "
                          "(none: no marks but those of runs joined by +)")
     ap.add_argument("--beams", type=int, default=4, help="beam search width (1 = greedy, faster, less accurate)")
