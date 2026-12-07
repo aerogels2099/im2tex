@@ -99,8 +99,9 @@ def _clipped(obj) -> bool:
 
 
 def pdf_strokes(page) -> list[PdfStroke]:
-    """The ink of a pypdfium2 page in drawing order: filled paths, dark enough to be writing (a highlighter's
-    light fill is left out). Typed text and pictures are not strokes."""
+    """The ink of a pypdfium2 page in drawing order: filled paths, dark enough to be writing, or near white and
+    opaque (a white pen, written on OneNote's dark background and exported as it is); a highlighter's light fill
+    and a printout's grey frame are left out. Typed text and pictures are not strokes."""
     _, height = page.get_size()
     out = []
     for o in page.get_objects(max_depth=5):
@@ -108,7 +109,9 @@ def pdf_strokes(page) -> list[PdfStroke]:
             continue
         r, g, b, a = (ctypes.c_uint() for _ in range(4))
         pdfium_c.FPDFPageObj_GetFillColor(o.raw, *map(ctypes.byref, (r, g, b, a)))
-        if 0.299 * r.value + 0.587 * g.value + 0.114 * b.value > 160 or a.value < 128:
+        light = 0.299 * r.value + 0.587 * g.value + 0.114 * b.value > 160
+        white = min(r.value, g.value, b.value) > 235 and a.value == 255
+        if light and not white or a.value < 128:
             continue
         m, outlines, cur = o.get_matrix(), [], []
         for k in range(pdfium_c.FPDFPath_CountSegments(o.raw)):

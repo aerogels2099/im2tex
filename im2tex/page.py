@@ -70,6 +70,53 @@ def normalize_page(text: str, strict: bool = True) -> str:
     return _join(_parts(text, strict))
 
 
+def line_label(line: str) -> str:
+    """A page-format line -> the line format the model reads into: words as written, math as $ normalized $."""
+    out = []
+    for kind, content in split_page(line):
+        out.append(" ".join(content.split()) if kind == "text" else f"$ {normalize(content)} $")
+    return " ".join(p for p in out if p)
+
+
+def comparable(text: str) -> str:
+    """A reading or a written line as one line with math normalized, display math written inline."""
+    return normalize_page(text, strict=False).replace("$$", "$")
+
+
+# Characters each extra piece or line in a group costs (align). Low: a line found in two pieces must group with its
+# written line rather than pair one piece with all of it.
+GROUP = 2
+
+
+def align(found: list[str], written: list[str]) -> list[tuple[int, int, int, int]]:
+    """Order-preserving alignment of found lines (their readings) to written lines, by dynamic programming on edit
+    distance -> steps (i, di, j, dj) covering both in order: found[i:i + di] go with written[j:j + dj], up to 3 found
+    lines with up to 2 written ones, a step with di or dj 0 leaving lines unpaired."""
+    a, b = [comparable(r) for r in found], [comparable(t) for t in written]
+    inf = float("inf")
+    cost = [[inf] * (len(b) + 1) for _ in range(len(a) + 1)]
+    back = [[None] * (len(b) + 1) for _ in range(len(a) + 1)]
+    cost[0][0] = 0
+    for i in range(len(a) + 1):
+        for j in range(len(b) + 1):
+            if cost[i][j] == inf:
+                continue
+            for di in range(4):
+                for dj in range(3):
+                    if (di, dj) == (0, 0) or i + di > len(a) or j + dj > len(b):
+                        continue
+                    p, q = " ".join(a[i:i + di]), " ".join(b[j:j + dj])
+                    c = Levenshtein.distance(p, q) + GROUP * (di + dj - 2) if di and dj else len(p) + len(q)
+                    if cost[i][j] + c < cost[i + di][j + dj]:
+                        cost[i + di][j + dj], back[i + di][j + dj] = cost[i][j] + c, (di, dj)
+    steps, i, j = [], len(a), len(b)
+    while i or j:
+        di, dj = back[i][j]
+        i, j = i - di, j - dj
+        steps.append((i, di, j, dj))
+    return steps[::-1]
+
+
 def page_metrics(preds: list[str], refs: list[str]) -> dict:
     """Mean normalized character edit distance of whole pages and the character error rate of their text
     (math left out), plus formula recall and precision over all pages: a formula counts as found when the

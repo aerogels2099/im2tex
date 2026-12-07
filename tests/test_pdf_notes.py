@@ -8,7 +8,7 @@ from PIL import Image
 from im2tex.ink import PdfStroke
 from im2tex.pdf_notes import (Line, _image, _read, _side_by_side, _split_row, _two_problems, group_notes,
                               join_side_notes, latex, markdown_table, note_lines, read_lines, read_note, read_page,
-                              to_markdown, typed_lines)
+                              to_markdown, typed_lines, written_lines)
 
 
 def test_a_note_in_parentheses_joins_the_line_on_its_row():
@@ -227,6 +227,37 @@ def test_a_note_reads_its_title_and_date_and_leaves_out_footers(tmp_path):
     assert title == "5.3-4 Homework"
     assert text == ("# 5.3-4 Homework\n\n*Thursday, September 11, 2025 4:04 PM*\n\nOne\n\n*Attached file: PS1*\n\n"
                     "Two\n")
+
+
+def test_transcribed_lines_take_the_places_of_the_lines_found():
+    found = [Line("$$x = 1$$", (10, 100, 50, 110)), Line(r"$$\int t r i c k$$", (10, 300, 50, 310)),  # a stray mark
+             Line("$$y = 3$$", (10, 780, 50, 790)),  # where pages 1 and 2 overlap, so transcribed on both
+             Line("$$z = 5$$", (10, 1000, 50, 1010))]
+    pages = ["$$x = 1$$\n$$y = 2$$\n", "$$y = 2$$\n$$w=4$$\n$$z = 5$$\n[figure]\n"]
+    lines = written_lines(found, pages)
+    assert [l.text for l in lines] == ["$$x = 1$$", "$$y = 2$$", "$$w = 4$$", "$$z = 5$$"]
+    assert lines[0].box == (10, 100, 50, 110) and lines[-1].box == (10, 1000, 50, 1010)
+    lines = written_lines([found[0], found[2], found[3]], ["$$x = 1$$\n$$v = 0$$\n$$y = 2$$\n", "$$z = 5$$\n"])
+    assert [l.box[1] for l in lines] == [100, 100, 780, 1000]  # v = 0 not found: where the line before it is
+
+
+def test_the_same_writing_either_side_of_a_page_break_found_twice_is_two_lines_and_a_cut_table_is_joined():
+    found = [Line("d ) True", (10, 700, 50, 710)), Line("d ) True", (10, 900, 50, 910)),
+             Line("| $ p $ | $ q $ |\n|---|---|\n| T | T |\n| T | F |", (10, 1600, 50, 1700))]
+    pages = ["d) True\n", "d) True\n| $p$ | $q$ |\n|---|---|\n| T | T |\n",  # the table's head at page 2's foot
+             "| $p$ |  |\n|---|---|\n| T | T |\n| T | F |\n"]  # all its rows on page 3, its head cut
+    assert [l.text for l in written_lines(found, pages)] == [
+        "d) True", "d) True", "| $ p $ | $ q $ |\n|---|---|\n| T | T |\n| T | F |"]
+
+
+def test_a_note_whose_written_pages_are_all_transcribed_takes_its_lines_from_them(tmp_path):
+    pdf = _note_pdf([([("Notes", 73, 50), ("Thursday, September 11, 2025 4:04 PM", 72, 75)],
+                      [(100, 200, 8), (110, 200, 9)]), ([], [(100, 300, 7)]), ([], [])])
+    predict = lambda images: ["One"]
+    _, text = read_note(pdf, [1, 2, 3], predict, tmp_path, "pictures", {1: "Uno\n", 2: "$$x^2$$\n"})
+    assert text.endswith("PM*\n\nUno\n\n$$\nx^2\n$$\n")
+    _, text = read_note(pdf, [1, 2, 3], predict, tmp_path, "pictures", {1: "Uno\n"})  # page 2 not transcribed: read
+    assert text.endswith("PM*\n\nOne\n\nOne\n")
 
 
 def test_a_page_read_alone_has_its_drawings_as_figures():

@@ -11,10 +11,11 @@ from pathlib import Path
 import numpy as np
 import pypdfium2.raw as pdfium_c
 from PIL import Image
+from rapidfuzz.distance import Levenshtein
 
 from im2tex.ink import (PdfStroke, Table, column_order, find_drawings, find_tables, ink_lines, pdf_strokes,
                         render_ink)
-from im2tex.page import PageError, split_page
+from im2tex.page import PageError, align, comparable, line_label, split_page
 
 PAGE_SHIFT = 734.0  # pt from a page's top to the next one's in OneNote's export, when no shared strokes tell
 DATE = re.compile(r"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \w+ \d{1,2}, \d{4}")
@@ -34,6 +35,7 @@ WORD = re.compile(r"\\[a-zA-Z]+")
 NUMBER_CELL = re.compile(r"-?[\d.,]+|-?\\frac\{[\d.]+\}\{[\d.]+\}")  # a pmf's value or probability, as read
 SIDE_GAP = 2.0  # letter heights: a gap this wide between two formulas on one row makes them two (_side_by_side)
 DOUBT = r"\color{orange}"  # a formula on a line the runs read differently: to check against the page
+FAR = 0.3  # edit distance past which a transcribed line's aligned reading may be of another line (its neighbor's)
 
 
 @dataclass
@@ -677,10 +679,77 @@ def to_markdown(title: str | None, date: str | None, lines: list[str], unsure=fr
     return "\n\n".join(blocks) + "\n"
 
 
-def read_note(pdf, pages: list[int], predict, assets: Path, link: str) -> tuple[str | None, str]:
+def _written(transcription: str) -> list[str]:
+    """A page's transcription (page format) -> its lines as the reader writes them (line_label, a line all math
+    displayed), a table's rows one line; [figure] / [table] left out, the note's pictures standing for drawings."""
+    out, table = [], []
+    for line in transcription.splitlines() + [""]:
+        if line.lstrip().startswith("|"):
+            table.append(line_label(line))
+            continue
+        if table:
+            out.append("\n".join(table))
+            table = []
+        if line.strip() and line.strip() not in ("[figure]", "[table]"):
+            out.append(as_display(line_label(line)))
+    return out
+
+
+def _shared_rows(a: str, b: str) -> int:
+    """How many of table a's last rows table b starts with (the rows a page break cut both through)."""
+    rows_a, rows_b = a.split("\n")[2:], b.split("\n")[2:]
+    return max(k for k in range(min(len(rows_a), len(rows_b)) + 1) if rows_a[len(rows_a) - k:] == rows_b[:k])
+
+
+def written_lines(found: list[Line], transcriptions: list[str]) -> list[Line]:
+    """A note's lines as read (found, in reading order) -> its lines as transcribed, from its pages' transcriptions
+    in order: aligned in order to the found lines (page.align), they take their places, a line not found going
+    where the line before it is; a found line nothing is written for is left out (a stray mark). A line drawn where
+    two pages overlap is transcribed on both: of two same lines at most two apart across a page break, the one
+    further from its reading goes unless both were found, apart (two lines); two tables there sharing rows are one
+    cut by the break, joined (a's head and rows, then b's past those they share)."""
+    texts, page = [], []
+    for p, transcription in enumerate(transcriptions):
+        written = _written(transcription)
+        texts += written
+        page += [p] * len(written)
+    at = [None] * len(texts)  # the found line each written one is aligned to
+    for i, di, j, dj in align([l.text for l in found], texts):
+        for t in range(dj if di else 0):
+            at[j + t] = i + min(t, di - 1)
+    far = [1.0 if m is None else Levenshtein.normalized_distance(comparable(found[m].text), comparable(t))
+           for m, t in zip(at, texts)]
+    keep = [True] * len(texts)
+    for j in range(len(texts)):
+        for k in (j + 1, j + 2):
+            if k >= len(texts) or page[k] == page[j] or not (keep[j] and keep[k]):
+                continue
+            if texts[j].startswith("|") and texts[k].startswith("|"):
+                if shared := _shared_rows(texts[j], texts[k]):  # one table cut by the break: joined at k
+                    texts[k] = "\n".join(texts[j].split("\n") + texts[k].split("\n")[2 + shared:])
+                    if far[j] < far[k]:
+                        at[k] = at[j]
+                    keep[j] = False
+                continue
+            if comparable(texts[j]) != comparable(texts[k]) or max(far[j], far[k]) <= FAR and at[j] != at[k]:
+                continue
+            keep[j if far[j] >= far[k] else k] = False
+    boxes = [found[m].box if m is not None else None for m in at]
+    out, box = [], next((b for b in boxes if b), (0.0, 0.0, 0.0, 0.0))
+    for text, b, k in zip(texts, boxes, keep):
+        box = b or box
+        if k:
+            out.append(Line(text, box))
+    return out
+
+
+def read_note(pdf, pages: list[int], predict, assets: Path, link: str,
+              labels: dict[int, str] | None = None) -> tuple[str | None, str]:
     """A note's pages -> (title, Markdown). Printouts and other pictures are saved to `assets` as 1.png, 2.png, ...
     and linked as `link`/1.png where they sit, and so are drawings (find_drawings) with a picture they are drawn
-    over; an attached file (its icon, its name typed under it) as a line naming it, the file not being in the PDF."""
+    over; an attached file (its icon, its name typed under it) as a line naming it, the file not being in the PDF.
+    With labels ({page number: transcription in the page format}) for every page of the note with writing, its
+    lines are the transcribed ones, the reading only placing them (written_lines)."""
     strokes, drawings = [], []  # each page's strokes that are writing; its drawings' boxes
     for n in pages:
         page_strokes = pdf_strokes(pdf[n - 1])
@@ -735,6 +804,8 @@ def read_note(pdf, pages: list[int], predict, assets: Path, link: str) -> tuple[
     title = " ".join(t.text for t in sorted(head, key=lambda t: t.box[1]) if not DATE.search(t.text)) or None
 
     lines = read_lines(ink, predict)
+    if labels is not None and all(n in labels for n, s in zip(pages, strokes) if s):
+        lines = written_lines(lines, [labels[n] for n in pages if n in labels])
     for text, box in sorted(placed, key=lambda p: p[1][1], reverse=True):
         at = next((k for k, l in enumerate(lines) if l.box[1] >= box[1]), len(lines))
         lines.insert(at, Line(text, box))

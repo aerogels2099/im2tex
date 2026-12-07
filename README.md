@@ -12,7 +12,8 @@ python scripts/read_pdf.py notes.pdf --markdown notes/  # each note as a Markdow
 
 `read_pdf.py` finds each line of writing from the pen strokes, in the order they were written (a line squeezed
 in later above others comes before them), and prints the page as text with `$...$`, a line that is all math as
-`$$...$$`. Typed text and pasted pictures are not read. A table (titles over a rule, columns of cells; a truth
+`$$...$$`. Typed text and pasted pictures are not read; ink in white (a white pen on OneNote's dark background) is.
+A table (titles over a rule, columns of cells; a truth
 table or a grid) is read a cell at a time into a Markdown table. With `--markdown`, each note (OneNote prints a
 date on its first page) becomes a `.md` file: its typed title as the heading with the date under it, its pages
 joined so that a line cut by a page break is read whole, and printouts, other pictures and drawings saved in
@@ -21,7 +22,9 @@ displayed centered, the steps of one solution in one block aligned at their `=`,
 proof's numbered steps and reasons in one table. Each line is read by two trained runs, `run8` and `run9`
 (`--run` picks others, or one); where they differ, the reading both find likelier is kept and its math is shown in
 orange, worth checking against the page (with `run7` and `run8` on the notes they were tested on, half the wrongly
-read formulas sat on the quarter of lines that were orange).
+read formulas sat on the quarter of lines that were orange). With `--labels transcriptions/` (pages transcribed
+as for teaching it your handwriting, below), a note whose pages with writing are all transcribed takes its lines
+from them, the reading only placing them among its pictures.
 
 ## Setup (WSL2 Ubuntu 24.04, no sudo)
 

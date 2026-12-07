@@ -4,10 +4,12 @@ becomes a display formula ($$...$$). Page by page, typed text and pasted picture
 a line [figure]. With --markdown,
 each note becomes a Markdown file: its typed title and date on top, its pages joined (lines cut by a page break
 read whole), pictures such as printouts saved beside it where they sit. Each line is read by two runs together
-(inference.combine); in the Markdown the math of a line they read differently is orange, to check.
+(inference.combine); in the Markdown the math of a line they read differently is orange, to check. With --labels,
+a note whose pages with writing are all transcribed (as for training: ...p<page number>.txt in the page format)
+takes its lines from the transcriptions, the reading only placing them.
 
     python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run8+run9] [--beams 4] [--cpu] [--jsonl pages.jsonl]
-    python scripts/read_pdf.py notes.pdf --markdown notes/ [--pages 3-6]
+    python scripts/read_pdf.py notes.pdf --markdown notes/ [--pages 3-6] [--labels transcriptions/]
 """
 import argparse
 import json
@@ -43,6 +45,8 @@ if __name__ == "__main__":
     ap.add_argument("--cpu", action="store_true", help="run on the CPU, e.g. while the GPU is training")
     ap.add_argument("--jsonl", type=Path, help="also write one {\"page\", \"text\"} row per page here")
     ap.add_argument("--markdown", type=Path, help="write one .md per note into this folder instead")
+    ap.add_argument("--labels", type=Path, help="with --markdown: page transcriptions (...p<page>.txt) to write "
+                                                "notes from where every page with writing has one")
     args = ap.parse_args()
 
     device = "cpu" if args.cpu or not torch.cuda.is_available() else "cuda"
@@ -53,10 +57,12 @@ if __name__ == "__main__":
     pages = page_numbers(args.pages, len(pdf))
     if args.markdown:
         args.markdown.mkdir(parents=True, exist_ok=True)
+        labels = {int(re.search(r"p(\d+)$", f.stem).group(1)): f.read_text(encoding="utf-8")
+                  for f in args.labels.glob("*.txt")} if args.labels else None
         written = set()
         for note in group_notes(pdf, pages):
             link = f"pictures/p{note[0]}"
-            title, text = read_note(pdf, note, predict, args.markdown / link, link)
+            title, text = read_note(pdf, note, predict, args.markdown / link, link, labels)
             stem = re.sub(r'[\\/:*?"<>|]+', "-", title).strip() if title else f"page {note[0]}"
             if stem in written:
                 stem += f" (p{note[0]})"

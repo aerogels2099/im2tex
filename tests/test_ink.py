@@ -163,6 +163,11 @@ def test_pdf_strokes_reads_dark_filled_paths_in_order_with_y_down():
     assert len(page_lines(page)) == 1  # both on one row, close together: one line
 
 
+def test_near_white_ink_is_writing_but_a_grey_frame_is_not():
+    pdf, page = _pdf_with_squares([(10, 80, 5, 243), (60, 40, 5, 204), (20, 80, 5, 255)])  # white pen, frame, white pen
+    assert [s.box[0] for s in pdf_strokes(page)] == [10, 20]
+
+
 def test_render_ink_fills_outlines():
     square = np.array([[0, 0], [10, 0], [10, 10], [0, 10]], float)
     img = render_ink([square, square + [20, 0]], filled=True)
