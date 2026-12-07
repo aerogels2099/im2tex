@@ -60,9 +60,11 @@ def render_ink(strokes, char_px: float = 28.0, width_px: float = 2.5, pad_px: in
 # Distances below are in units of h, the median stroke height on the page (about a letter's height).
 JOIN_X, BACK_X, JOIN_Y = 6.0, 3.0, 0.8  # the next stroke continues the piece within these to the right/left/up-down
 MERGE_X = 3.0  # pieces written at different times merge when they share a row with at most this gap
+NEAR_X, NEAR_Y = 2.0, 0.25  # or closer than this side by side, sharing half the shorter one's height (this, rising)
+LEAD_W, LEAD_X = 2.0, 12.0  # a piece this narrow first on its row (a problem's number) joins a line this close right
 FRAGMENT_STROKES, FRAGMENT_W, FRAGMENT_H, FRAGMENT_GAP = 6, 2.5, 4.0, 1.5  # limits (a fraction too), exponents added later
 BAR_W, BAR_FLAT, BAR_GAP = 1.5, 0.35, 1.2  # a fraction bar written apart: this wide, flat, its terms this close
-FRAC_W, FRAC_GAP = 2.0, 1.0  # a long fraction bar written with its numerator: this wide, its terms' strokes this close
+FRAC_W, FRAC_GAP = 1.5, 1.5  # a long fraction bar written with its numerator: this wide, its terms' strokes this close
 SHARE_X = 0.5  # a line written later goes before an earlier one below it when they share this much width
 COLUMN_W = 4.0  # lines this wide beside a line's own column make a column of work of their own (not a label)
 # Tables (a truth table): a head, a long flat rule under it, then columns of cells; lines drawn across rows are
@@ -134,8 +136,11 @@ def _union(a, b):
     return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
 
 
-def _merge_rows(pieces, h):
-    """Merge pieces that share a row with a small gap, or where one sits inside the other."""
+def _merge_rows(pieces, h, near=False):
+    """Merge pieces that share a row with a small gap, or where one sits inside the other. With `near`, instead
+    those close side by side that share half a row, or less of it where the right one sits higher (writing that
+    drifts up, an exponent; one lower is a side note or the limit of a line below): a pass of its own after the
+    others, so a piece grown taller this way takes in nothing more for sharing its row."""
     merged = True
     while merged:
         merged = False
@@ -143,10 +148,14 @@ def _merge_rows(pieces, h):
             for b in range(a + 1, len(pieces)):
                 A, B = pieces[a][1], pieces[b][1]
                 overlap = min(A[3], B[3]) - max(A[1], B[1])
+                shorter = min(A[3] - A[1], B[3] - B[1])
                 gap = max(A[0], B[0]) - min(A[2], B[2])
                 inside = any(X[0] <= (Y[0] + Y[2]) / 2 <= X[2] and X[1] <= (Y[1] + Y[3]) / 2 <= X[3]
                              for X, Y in ((A, B), (B, A)))
-                if inside or (overlap > 0.5 * min(A[3] - A[1], B[3] - B[1]) and gap < MERGE_X * h):
+                L, R = (A, B) if A[0] <= B[0] else (B, A)
+                rises = R[1] + R[3] < L[1] + L[3]
+                if (0 <= gap < NEAR_X * h and (overlap > 0.5 * shorter or rises and overlap > NEAR_Y * shorter)
+                        if near else inside or overlap > 0.5 * shorter and gap < MERGE_X * h):
                     pieces[a] = [pieces[a][0] + pieces[b][0], _union(A, B)]
                     del pieces[b]
                     merged = True
@@ -494,11 +503,14 @@ def find_lines(boxes, fixed=(), points=None) -> list[list[int]]:
     lines as they are; `points`, each stroke's outline points, if given, let a sloping fraction bar count.
 
     A stroke written right after the previous ones, close to them, continues their piece. Pieces written at
-    different times merge when they share a row with a small gap, or one sits inside the other; a fraction bar
-    written on its own joins its terms; a few narrow strokes just above or below a line (limits, exponents, a
-    numerator added later) join it; an integral sign left on its own with its limits (its upper limit, written
-    above it, broke the piece off) joins the line right of it on its row. Pieces far apart on one row stay
-    separate lines (a side note like u = x^2 next to an integral)."""
+    different times merge when they share a row with a small gap, or one sits inside the other, or (after those)
+    they sit close side by side sharing some of it, the right one higher (writing that drifts up, a raised
+    exponent; a side note just right of a line and lower stays apart); a fraction bar written on its own
+    joins its terms; a few narrow strokes just above or below a line (limits, exponents, a numerator added later)
+    join it; an integral sign left on its own with its limits (its upper limit, written above it, broke the piece
+    off) joins the line right of it on its row; a narrow piece first on its row (a problem's number, an = written
+    apart) joins the line it starts. Pieces far apart on one row stay separate lines (a side note like u = x^2
+    next to an integral)."""
     if not boxes:
         return []
     h = _letter_height(boxes)
@@ -524,6 +536,7 @@ def find_lines(boxes, fixed=(), points=None) -> list[list[int]]:
     while _join_bars(pieces, h):
         pass
     _merge_rows(pieces, h)
+    _merge_rows(pieces, h, near=True)
 
     def gaps(f, p):
         (fx0, fy0, fx1, fy1), (x0, y0, x1, y1) = f[1], p[1]
@@ -543,6 +556,18 @@ def find_lines(boxes, fixed=(), points=None) -> list[list[int]]:
         right = [p for p in lines if p is not f and -0.5 * h <= p[1][0] - f[1][2] <= JOIN_X * h
                  and min(p[1][3], f[1][3]) - max(p[1][1], f[1][1]) >= 0.5 * (p[1][3] - p[1][1])]
         if right:
+            host = min(right, key=lambda p: p[1][0])
+            host[0], host[1] = host[0] + f[0], _union(host[1], f[1])
+            lines = [p for p in lines if p is not f]
+
+    def level(a, b):  # b shares at least half of a's height
+        return min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * (a[3] - a[1])
+
+    for f in sorted((p for p in lines if len(p[0]) <= 4 and p[1][2] - p[1][0] <= LEAD_W * h), key=lambda p: p[1][0]):
+        if any(p is not f and p[1][2] <= f[1][0] and level(f[1], p[1]) for p in lines):
+            continue  # not first on its row
+        right = [p for p in lines if p is not f and 0 <= p[1][0] - f[1][2] <= LEAD_X * h and level(f[1], p[1])]
+        if right:  # a problem's number, an = written apart: it goes with the line it starts
             host = min(right, key=lambda p: p[1][0])
             host[0], host[1] = host[0] + f[0], _union(host[1], f[1])
             lines = [p for p in lines if p is not f]

@@ -93,6 +93,39 @@ def test_a_fraction_written_with_its_bar_then_left_joins_its_denominator():
     assert find_lines(numerator + elsewhere + denominator) == [[0, 1, 2, 3, 7, 8, 9], [4, 5, 6]]
 
 
+def test_a_denominator_written_a_little_below_its_bar_joins_it():
+    numerator = [(12, 10, 15, 14), (9, 15, 22, 15.5)]  # one letter written with its bar, 3h wide
+    elsewhere = _letters(60, 10, 3, h=4.0, w=3.0, gap=1.0)
+    denominator = _letters(9, 20.3, 4, h=4.0, w=3.0, gap=1.0)  # its top 1.2h under the bar
+    assert find_lines(numerator + elsewhere + denominator) == [[0, 1, 5, 6, 7, 8], [2, 3, 4]]
+
+
+def test_writing_that_drifts_up_beside_its_line_stays_on_it():
+    left, elsewhere = _letters(10, 20, 4), _letters(10, 80, 4)
+    right = _letters(36, 16, 4)  # later, a letter away, sharing a third of the row's height
+    assert find_lines(left + elsewhere + right) == [[0, 1, 2, 3, 8, 9, 10, 11], [4, 5, 6, 7]]
+
+
+def test_a_side_note_written_just_right_of_a_line_and_lower_stays_apart():
+    line, elsewhere = _letters(10, 20, 4), _letters(10, 80, 4)
+    note = _letters(36, 24, 4)  # du = 2 sin x after dx: a letter away, lower, sharing a third of the row
+    assert find_lines(line + elsewhere + note) == [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]]
+
+
+def test_a_side_note_under_the_end_of_a_line_that_drifts_up_stays_apart():
+    left, right = _letters(10, 24, 4), _letters(36, 20, 6)  # right drifts up
+    elsewhere, more = _letters(10, 80, 4), _letters(10, 140, 4)
+    note = _letters(50, 26.5, 4)  # under right's end, level with left but far from it
+    assert find_lines(left + elsewhere + right + more + note) == [
+        [0, 1, 2, 3, 8, 9, 10, 11, 12, 13], [4, 5, 6, 7], [14, 15, 16, 17], [18, 19, 20, 21]]
+
+
+def test_a_problem_number_written_apart_goes_with_its_line():
+    number = [(10, 20, 13, 26), (14, 25, 15, 26)]  # "5." far left of its formula
+    formula, below = _letters(60, 19, 5), _letters(10, 60, 4)
+    assert find_lines(number + formula + below) == [list(range(7)), [7, 8, 9, 10]]
+
+
 def _box_stroke(x0, y0, x1, y1):
     return PdfStroke([np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], float)], (x0, y0, x1, y1), False)
 
