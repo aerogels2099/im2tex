@@ -72,7 +72,9 @@ instead of `<bos>`, so the same model reads a formula crop or a line of handwrit
 To teach it your own handwriting: transcribe some pages of a vector-ink PDF in the page format (`im2tex/page.py`),
 one file per page named `...p<page number>.txt`. `prepare_ink_pages.py` finds their lines, matches them to the
 transcriptions and writes the `ink_pages` split, which `build_shards.py` picks up; repeat it in training with
-`--repeat ink_pages=50`.
+`--repeat ink_pages=50`. Pages from another PDF, such as practice pages copied out by hand, go in with
+`--also practice.pdf practice_transcriptions/`. They are used for training only, so the validation pages stay the
+same.
 
 Labels from every dataset go through `im2tex/normalize.py`, which rewrites LaTeX into one canonical
 spelling (`{\bf C}` → `\mathbf { C }`, `x^2_i` → `x _ { i } ^ { 2 }`, `\le` → `\leq`, ...) so formulas that
