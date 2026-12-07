@@ -3,12 +3,15 @@ line of writing is found from the strokes, drawn like the training data and read
 becomes a display formula ($$...$$). Page by page, typed text and pasted pictures are not read and a drawing is
 a line [figure]. With --markdown,
 each note becomes a Markdown file: its typed title and date on top, its pages joined (lines cut by a page break
-read whole), pictures such as printouts saved beside it where they sit. Each line is read by two runs together
-(inference.combine); in the Markdown the math of a line they read differently is orange, to check. With --labels,
+read whole), pictures such as printouts saved beside it where they sit. Each line is read by one run and checked
+by another that reads it too (inference.check_with); in the Markdown the math of a line they read differently is
+orange, to check. Runs joined by + read together (inference.combine), keeping the reading they find likeliest.
+With --labels,
 a note whose pages with writing are all transcribed (as for training: ...p<page number>.txt in the page format)
 takes its lines from the transcriptions, the reading only placing them.
 
-    python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run8+run9] [--beams 4] [--cpu] [--jsonl pages.jsonl]
+    python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run10] [--check run8] [--beams 4] [--cpu] \
+        [--jsonl pages.jsonl]
     python scripts/read_pdf.py notes.pdf --markdown notes/ [--pages 3-6] [--labels transcriptions/]
 """
 import argparse
@@ -20,7 +23,7 @@ import pypdfium2 as pdfium
 import torch
 
 from im2tex.gpu import cap_memory
-from im2tex.inference import combine, load_predictor
+from im2tex.inference import check_with, combine, load_predictor
 from im2tex.pdf_notes import group_notes, read_note, read_page
 
 
@@ -39,8 +42,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("pdf", type=Path)
     ap.add_argument("--pages", nargs="*", default=[], help="page numbers or ranges like 5-7 (default: all)")
-    ap.add_argument("--run", default="run8+run9",
+    ap.add_argument("--run", default="run10",
                     help="training run whose best checkpoint to use, or runs joined by + to read with together")
+    ap.add_argument("--check", nargs="*", default=["run8"],
+                    help="runs that read each line too, only to mark it orange where they read it differently "
+                         "(none: no marks but those of runs joined by +)")
     ap.add_argument("--beams", type=int, default=4, help="beam search width (1 = greedy, faster, less accurate)")
     ap.add_argument("--cpu", action="store_true", help="run on the CPU, e.g. while the GPU is training")
     ap.add_argument("--jsonl", type=Path, help="also write one {\"page\", \"text\"} row per page here")
@@ -52,7 +58,10 @@ if __name__ == "__main__":
     device = "cpu" if args.cpu or not torch.cuda.is_available() else "cuda"
     if device == "cuda":
         cap_memory()
-    predict = combine(*(load_predictor(run, device=device, beams=args.beams, lines=True) for run in args.run.split("+")))
+    load = lambda run: load_predictor(run, device=device, beams=args.beams, lines=True)
+    predict = combine(*map(load, args.run.split("+")))
+    if args.check:
+        predict = check_with(predict, *map(load, args.check))
     pdf = pdfium.PdfDocument(args.pdf)
     pages = page_numbers(args.pages, len(pdf))
     if args.markdown:

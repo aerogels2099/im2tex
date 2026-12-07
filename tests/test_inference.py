@@ -53,6 +53,22 @@ def test_runs_read_together_keep_the_reading_likeliest_to_all_and_mark_where_the
     assert both.choose(["one"], ["x", "z"]) == ["x"]
 
 
+def test_a_run_checked_with_others_keeps_its_reading_and_is_unsure_where_any_reads_differently():
+    def run(reads):
+        predict = lambda images: [reads[im] for im in images]
+        predict.choose = lambda images, options: [options[-1] for _ in images]
+        return predict
+
+    a = run({"one": "x", "two": "y", "three": "w"})
+    checked = inference.check_with(a, run({"one": "x", "two": "z", "three": "w"}),
+                                   run({"one": "x", "two": "y", "three": "v"}))
+    assert checked.doubts(["one", "two", "three"]) == [("x", False), ("y", True), ("w", True)]
+    assert checked(["two"]) == ["y"]
+    assert checked.choose(["one"], ["x", "z"]) == ["z"]  # a's own choice
+    a.doubts = lambda images: [("x", True)]  # combined runs that already disagree stay unsure
+    assert inference.check_with(a, run({"one": "x"})).doubts(["one"]) == [("x", True)]
+
+
 def test_both_sizes_keeps_the_surer_reading_stops_loops_and_reads_unenlarged_images_once(tmp_path, monkeypatch):
     monkeypatch.setattr(inference, "DATA", tmp_path)
     tok = train([r"x ^ { 2 }", r"\frac { a } { b }"] * 5, vocab_size=120)

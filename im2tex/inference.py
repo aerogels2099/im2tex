@@ -126,3 +126,19 @@ def combine(*predictors):
 
     predict.doubts, predict.choose = doubts, choose
     return predict
+
+
+def check_with(predict, *others):
+    """A predictor (one run's, or runs' combined) checked with other runs: its readings and choices stay its own, and
+    predict.doubts(images) -> (reading, unsure) pairs mark it unsure also where any of the others reads the image
+    differently. A run that reads better alone than combined keeps its accuracy and still gets marks."""
+    def doubts(images):
+        own = predict.doubts(images) if hasattr(predict, "doubts") else [(t, False) for t in predict(images)]
+        alts = [p(images) for p in others]
+        return [(t, unsure or any(a[i] != t for a in alts)) for i, (t, unsure) in enumerate(own)]
+
+    def checked(images):
+        return predict(images)
+
+    checked.doubts, checked.choose = doubts, predict.choose
+    return checked
