@@ -117,10 +117,29 @@ def align(found: list[str], written: list[str]) -> list[tuple[int, int, int, int
     return steps[::-1]
 
 
+_OPEN, _CLOSE = {"(", "[", "{", r"\{", r"\langle"}, {")", "]", "}", r"\}", r"\rangle"}
+
+
+def _pieces(formula: str) -> list[str]:
+    """A normalized formula cut at its commas outside brackets: "$r < 0, |r| = -r$" and "$r < 0$, $|r| = -r$" are
+    the same writing, so they score the same."""
+    pieces, depth, cur = [], 0, []
+    for t in formula.split():
+        depth += t in _OPEN or t.startswith(r"\left")
+        depth -= t in _CLOSE or t.startswith(r"\right")
+        if t == "," and depth == 0:
+            pieces.append(" ".join(cur))
+            cur = []
+        else:
+            cur.append(t)
+    return [p for p in pieces + [" ".join(cur)] if p]
+
+
 def page_metrics(preds: list[str], refs: list[str]) -> dict:
     """Mean normalized character edit distance of whole pages and the character error rate of their text
     (math left out), plus formula recall and precision over all pages: a formula counts as found when the
-    same normalized formula appears on the predicted page."""
+    same normalized formula appears on the predicted page. Formulas are compared in pieces cut at commas outside
+    brackets (_pieces), so a list written as one formula or as several counts the same."""
     page_edit, text_cer, found, n_ref, n_pred = [], [], 0, 0, 0
     for pred, ref in zip(preds, refs, strict=True):
         p, r = _parts(pred, strict=False), _parts(ref, strict=False)
@@ -128,7 +147,7 @@ def page_metrics(preds: list[str], refs: list[str]) -> dict:
         page_edit.append(Levenshtein.distance(pj, rj) / max(len(pj), len(rj), 1))
         pt, rt = (" ".join(c for k, c in x if k == "text") for x in (p, r))
         text_cer.append(Levenshtein.distance(pt, rt) / max(len(rt), 1))
-        pf, rf = (Counter(c for k, c in x if k != "text") for x in (p, r))
+        pf, rf = (Counter(s for k, c in x if k != "text" for s in _pieces(c)) for x in (p, r))
         found += sum((pf & rf).values())
         n_ref, n_pred = n_ref + sum(rf.values()), n_pred + sum(pf.values())
     return {"n": len(refs), "page_edit": float(np.mean(page_edit)), "text_cer": float(np.mean(text_cer)),

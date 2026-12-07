@@ -32,3 +32,10 @@ def test_page_metrics_score_text_and_formulas_separately():
     assert 0 < half["page_edit"] < 0.1
     broken = page_metrics(["Let $x^2 and y hold"], [ref])  # unclosed $: read as text, no formulas found
     assert broken["formula_recall"] == 0 and broken["formula_precision"] == 0
+
+
+def test_page_metrics_count_a_list_as_one_formula_or_several_the_same_but_not_commas_inside_brackets():
+    one = page_metrics([r"$$r < 0, |r| = -r$$"], [r"$r < 0$, $|r| = -r$"])
+    assert one["formulas"] == 2 and one["formula_recall"] == 1 and one["formula_precision"] == 1
+    for f in (r"$f(x, y) = \{1, 2\}$", r"$\left( a, b \right]$"):
+        assert page_metrics([f], [f])["formulas"] == 1
