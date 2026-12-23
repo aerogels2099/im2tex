@@ -130,3 +130,10 @@ def test_size_batch_sampler_respects_budgets_and_covers_each_sample_once_per_epo
         if len(seen) >= n:
             break
     assert sorted(seen) == list(range(n))
+
+
+def test_size_batch_sampler_keeps_long_and_short_labels_apart():
+    n = 400
+    sizes = np.column_stack([np.full(n, 64), np.arange(n) % 5 * 16 + 256, np.where(np.arange(n) % 2, 200, 10)])
+    sampler = SizeBatchSampler(sizes, np.arange(n), max_pixels=10**9, max_tokens=4000, max_batch=20)
+    assert all(len(set(sizes[batch, 2])) == 1 for batch in sampler.batches(np.arange(n)))

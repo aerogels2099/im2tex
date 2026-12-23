@@ -1,8 +1,8 @@
 """Training data: shard rows -> cropped, resized image tensors + token ids, batched by size.
 
 Images are cropped to their ink, resized to fit (max_h, max_w) keeping the aspect ratio, and stored as
-ink = 1 / background = 0 so zero padding is blank paper. Batches group similar sizes under a pixel and a
-token budget, so batch size adapts: many small formulas or a few large ones.
+ink = 1 / background = 0 so zero padding is blank paper. Batches group similar sizes and label
+lengths under a pixel and a token budget, so batch size adapts: many small formulas or a few large ones.
 """
 import io
 
@@ -118,8 +118,8 @@ def collate(batch):
 class SizeBatchSampler:
     """Endless random batches of similar-sized samples, each under a pixel and a token budget.
 
-    sizes: (N, 3) int array of fitted height, width and token count. Samples are shuffled, then sorted by
-    size within large chunks so batches pad little while their order stays random."""
+    sizes: (N, 3) int array of fitted height, width and token count. Samples are shuffled, then sorted by size and
+    token count within large chunks so batches pad little while their order stays random."""
 
     def __init__(self, sizes, indices, max_pixels, max_tokens, max_batch, seed=0, chunk=50_000):
         self.sizes, self.indices = sizes, np.asarray(indices)
@@ -128,7 +128,7 @@ class SizeBatchSampler:
 
     def batches(self, order):
         h, w, t = self.sizes[:, 0], self.sizes[:, 1], self.sizes[:, 2]
-        order = order[np.lexsort((w[order], h[order] // 32))]  # height bands, then width
+        order = order[np.lexsort((w[order], t[order] // 16, h[order] // 32))]  # height bands, token bands, then width
         batch, mh, mw, mt = [], 0, 0, 0
         for i in order:
             nh, nw, nt = max(mh, h[i]), max(mw, w[i]), max(mt, t[i])
