@@ -59,7 +59,7 @@ if __name__ == "__main__":
             labels = [l for l in t.read_text(encoding="utf-8").splitlines() if l.strip()]
             lines = [line for line in page_lines(pdf[n - 1]) if not isinstance(line, Table)]  # tables aren't lines
             images =[Image.fromarray(render_ink([o for s in line for o in s.outlines], filled=True)) for line in lines]
-            reads = [predict([im.convert("RGB")])[0] for im in images]
+            reads = predict([im.convert("RGB") for im in images])
             kept = 0
             for i, j in match(reads, labels):
                 if labels[j].strip() in ("[figure]", "[table]") or labels[j].lstrip().startswith("|"):

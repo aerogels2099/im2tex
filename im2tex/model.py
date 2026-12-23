@@ -121,7 +121,8 @@ class Im2Tex(nn.Module):
                  stop_loops: bool = False):
         """Beam search (greedy for beams=1) -> (B, T) token ids starting with bos; finished rows are filled
         with eos. Beams are ranked by total log-probability. images: a batch (B, 1, H, W), or a list of (1, H, W)
-        of different sizes, each read as if it were alone (padding images into a batch changes their readings).
+        of different sizes, each seeing only itself (padding images into a batch changes their readings more than the
+        rounding this leaves).
 
         brace_delta: (vocab,) tensor of each token's net '{' minus '}'. With it, a token that would close a
         brace that isn't open is blocked, and a formula can't end while braces are open.

@@ -26,7 +26,8 @@ def load_predictor(run: str = "run7", device: str = "cuda", beams: int = 1, both
                    lines: bool = False):
     """-> predict(list of PIL images) -> list of LaTeX strings, using <data>/runs/<run>/best.pt. With lines, each
     image is read as a line of words and math (im2tex/page.py format) instead of one formula. Images given together are
-    read as they would be alone, only faster.
+    read separately, only faster; rounding can still tip a near-tie, mostly in long formulas (8 of 300 in a test set
+    of long ones read differently, about as accurate overall).
 
     Images are enlarged up to 2x to fit, which suits renders like the training data but hurts real scans and
     documents. With both_sizes, an image that gets enlarged is also read at its own size, and where the two
