@@ -106,7 +106,8 @@ def load_predictor(run: str = "run7", device: str = "cuda", beams: int = 1, both
 def combine(*predictors):
     """Predictors of several runs -> one that reads each image with all of them: where they read it differently, it
     keeps the reading whose mean token log-probability summed over them all is highest. predict.doubts(images) ->
-    (reading, whether they differed) pairs, a mark of readings worth checking; choose sums the same way."""
+    (reading, whether they differed) pairs, a mark of readings worth checking; choose sums the same way, and
+    predict.choose_doubts gives its choices in such pairs."""
     def doubts(images):
         out = []
         for im, reads in zip(images, zip(*(p(images) for p in predictors))):
@@ -124,21 +125,31 @@ def combine(*predictors):
     def choose(images, options):
         return [max(options, key=lambda o: sum(p.logp([im], [o])[0] for p in predictors)) for im in images]
 
-    predict.doubts, predict.choose = doubts, choose
+    def choose_doubts(images, options):
+        each = [p.choose(images, options) for p in predictors]
+        return [(c, any(e[i] != c for e in each)) for i, c in enumerate(choose(images, options))]
+
+    predict.doubts, predict.choose, predict.choose_doubts = doubts, choose, choose_doubts
     return predict
 
 
 def check_with(predict, *others):
     """A predictor (one run's, or runs' combined) checked with other runs: its readings and choices stay its own, and
     predict.doubts(images) -> (reading, unsure) pairs mark it unsure also where any of the others reads the image
-    differently. A run that reads better alone than combined keeps its accuracy and still gets marks."""
+    differently (choose_doubts: chooses differently). A run that reads better alone than combined keeps its accuracy and still gets marks."""
     def doubts(images):
         own = predict.doubts(images) if hasattr(predict, "doubts") else [(t, False) for t in predict(images)]
         alts = [p(images) for p in others]
         return [(t, unsure or any(a[i] != t for a in alts)) for i, (t, unsure) in enumerate(own)]
 
+    def choose_doubts(images, options):
+        own = (predict.choose_doubts(images, options) if hasattr(predict, "choose_doubts")
+               else [(c, False) for c in predict.choose(images, options)])
+        alts = [p.choose(images, options) for p in others]
+        return [(c, unsure or any(a[i] != c for a in alts)) for i, (c, unsure) in enumerate(own)]
+
     def checked(images):
         return predict(images)
 
-    checked.doubts, checked.choose = doubts, predict.choose
+    checked.doubts, checked.choose, checked.choose_doubts = doubts, predict.choose, choose_doubts
     return checked

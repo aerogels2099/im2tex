@@ -22,8 +22,9 @@ displayed centered, the steps of one solution in one block aligned at their `=`,
 proof's numbered steps and reasons in one table. Each line is read by the trained run `run10` and checked by
 `run8` and `run9`, which read it too (`--run` and `--check` pick others; `--run run8+run9` reads with both,
 keeping the reading they find likelier); where any of them differs, the line's math is shown in orange, worth
-checking against the page (on the pages set aside to test them, three quarters of `run10`'s wrongly read formulas
-sat on the 36 in 100 lines that were orange). With `--labels transcriptions/` (pages transcribed
+checking against the page, as is a table's cell, and words alone are followed by an orange (?) (on the pages set
+aside to test them, three quarters of `run10`'s wrongly read formulas sat on the 36 in 100 lines that were orange).
+With `--labels transcriptions/` (pages transcribed
 as for teaching it your handwriting, below), a note whose pages with writing are all transcribed takes its lines
 from them, the reading only placing them among its pictures.
 

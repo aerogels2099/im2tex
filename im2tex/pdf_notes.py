@@ -35,6 +35,7 @@ WORD = re.compile(r"\\[a-zA-Z]+")
 NUMBER_CELL = re.compile(r"-?[\d.,]+|-?\\frac\{[\d.]+\}\{[\d.]+\}")  # a pmf's value or probability, as read
 SIDE_GAP = 2.0  # letter heights: a gap this wide between two formulas on one row makes them two (_side_by_side)
 DOUBT = r"\color{orange}"  # a formula on a line the runs read differently: to check against the page
+CHECK = rf"${DOUBT}\text{{(?)}}$"  # after words to check: Markdown has no color outside math
 FAR = 0.3  # edit distance past which a transcribed line's aligned reading may be of another line (its neighbor's)
 
 
@@ -43,6 +44,7 @@ class Line:
     text: str
     box: tuple  # x0, y0, x1, y1 in pt, y down
     unsure: bool = False  # the runs reading it read it differently (inference.combine): worth checking
+    cells: frozenset = frozenset()  # a table's: the (row, column) of the cells that are unsure
 
 
 def _union(boxes):
@@ -96,9 +98,14 @@ def _splits(text: str) -> bool:
     return True
 
 
+def _doubts(image, predict) -> tuple[str, bool]:
+    """An image's reading, and whether the runs reading it (inference.combine, check_with) read it differently."""
+    return predict.doubts([image])[0] if hasattr(predict, "doubts") else (predict([image])[0], False)
+
+
 def _read(strokes, predict) -> tuple[str, bool]:
-    """A line's reading, and whether it is unsure: the runs reading it (a predictor from inference.combine) read it
-    differently. One with an unpaired $ ("$ e ) $ \\{ 0 1 \\} $", "$ F ( c ) = \\{ ...") would break its
+    """A line's reading, and whether it is unsure: the runs reading it read it differently, or it was mended in one
+    of the two ways below. One with an unpaired $ ("$ e ) $ \\{ 0 1 \\} $", "$ F ( c ) = \\{ ...") would break its
     page's text and math, so of the readings with one $ taken out, or one added at an end, that split, the model's
     likeliest is kept. A line read as just two formulas with the word "a" between them ("$ x $ a $ y $") is one
     formula whose +, =, or other sign was read as a letter (all 3 such lines in the labelled notes), so it
@@ -106,15 +113,15 @@ def _read(strokes, predict) -> tuple[str, bool]:
     epsilon is written \\varepsilon, the shape a hand writes (MathWriting labels every handwritten one
     \\epsilon, so the model reads them so)."""
     image = _image(strokes)
-    text, unsure = predict.doubts([image])[0] if hasattr(predict, "doubts") else (predict([image])[0], False)
+    text, unsure = _doubts(image, predict)
     text = text.strip()
     if not _splits(text):
         options = [(text[:m.start()] + text[m.end():]).strip() for m in re.finditer(r"(?<!\\)\$ ?", text)]
         options = [o for o in options + [text + " $", "$ " + text] if _splits(o)]
-        text = predict.choose([image], options)[0] if options else text
+        text, unsure = predict.choose([image], options)[0] if options else text, True
     if two := re.fullmatch(r"\$ ([^$]+) \$ a \$ ([^$]+) \$", text):
         signs = ["+", "-", "=", r"\cdot", r"\approx"]
-        text = predict.choose([image], [f"$ {two[1]} {s} {two[2]} $" for s in signs])[0]
+        text, unsure = predict.choose([image], [f"$ {two[1]} {s} {two[2]} $" for s in signs])[0], True
     return re.sub(r"\\epsilon(?![a-zA-Z])", r"\\varepsilon", text), unsure
 
 
@@ -264,25 +271,38 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
     earlier column joins it), side notes joined. A table is read a cell at a time into a Markdown table: in a
     truth table (most cells read T or F) each cell under the head is whichever of T and F the model finds
     likelier, a lone letter being easy to misread; in another (a pmf) each row's cells after its title are also
-    read as one line (_row_image), and where that splits into as many cells, those readings are kept. A problem
+    read as one line (_row_image), and where that splits into as many cells, those readings are kept. A cell is
+    unsure (Line.cells) as a line is, going by the reading or the choice that was kept. A problem
     label its first title starts with ("1. m") goes on a line before it. Two problems side by side found as one
     line are read as two (_two_problems), and so are formulas side by side with a wide gap (_side_by_side)."""
     out = []
     for strokes in lines:
         box = _union([s.box for s in strokes])
         if isinstance(strokes, Table):
-            rows = [[_read(c, predict)[0] if c else "" for c in row] for row in strokes.rows]
+            rows = [[_read(c, predict) if c else ("", False) for c in row] for row in strokes.rows]
+            unsure = {(r, j) for r, row in enumerate(rows) for j, (_, doubt) in enumerate(row) if doubt}
+            rows = [[text for text, _ in row] for row in rows]
+
+            def keep(r, j, text, doubt):
+                rows[r][j] = text
+                (unsure.add if doubt else unsure.discard)((r, j))
+
             body = [(r, j) for r in range(1, len(rows)) for j, c in enumerate(rows[r]) if strokes.rows[r][j]]
             if hasattr(predict, "choose") and sum(rows[r][j].strip("$ ") in ("T", "F") for r, j in body) >= 0.4 * len(body):
-                for (r, j), v in zip(body, predict.choose([_image(strokes.rows[r][j]) for r, j in body], ["T", "F"])):
-                    rows[r][j] = v
+                images = [_image(strokes.rows[r][j]) for r, j in body]
+                chosen = (predict.choose_doubts(images, ["T", "F"]) if hasattr(predict, "choose_doubts")
+                          else [(v, False) for v in predict.choose(images, ["T", "F"])])
+                for (r, j), (v, doubt) in zip(body, chosen):
+                    keep(r, j, v, doubt)
             else:
                 h = _height(strokes)
                 for r, row in enumerate(strokes.rows):
                     values = [j for j, c in enumerate(row) if j and c]
-                    read = predict([_row_image([row[j] for j in values], h)])[0] if len(values) >= 2 else ""
+                    if len(values) < 2:
+                        continue
+                    read, doubt = _doubts(_row_image([row[j] for j in values], h), predict)
                     for j, v in zip(values, _split_row(read, len(values)) or []):
-                        rows[r][j] = v
+                        keep(r, j, v, doubt)
                 values = [re.sub(r"[\s$]", "", c) for row in rows for c in row[1:] if c]
                 if len(rows) == 2 and sum(bool(NUMBER_CELL.fullmatch(v)) for v in values) < 0.6 * len(values):
                     for row in strokes.rows:  # two rows of something else that lined up: lines after all
@@ -292,7 +312,7 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
             if m and rows[0][0][m.end():m.end() + 1] in (" ", ""):
                 out.append(Line(m.group(), box))
                 rows[0][0] = rows[0][0][m.end():].strip()
-            out.append(Line(markdown_table(rows), box))
+            out.append(Line(markdown_table(rows), box, bool(unsure), frozenset(unsure)))
         else:
             line = _line(strokes, predict)
             out += _two_problems(strokes, line.text, predict) or _side_by_side(strokes, line.text, predict) or [line]
@@ -557,13 +577,27 @@ def _display(rows: list[tuple[list[str], str | None, bool]]) -> str:
 
 def _inline(text: str, unsure: bool = False) -> str:
     """A written line with words: its math written compactly between $ signs (no space inside them), colored to be
-    checked if unsure."""
+    checked if unsure; without math to color, marked CHECK."""
     try:
         parts = split_page(text)
     except PageError:
         return text
+    if unsure and all(k == "text" for k, _ in parts):
+        return f"{text.rstrip()} {CHECK}".strip()
     return "".join(c if k == "text" else f"${_doubt(latex(c.split()), unsure)}$" if k == "inline"
                    else f"$${_doubt(latex(c.split()), unsure)}$$" for k, c in parts)
+
+
+def _table(text: str, unsure: set) -> str:
+    """A Markdown table (markdown_table) with its cells' math written compactly, those in unsure (row, column)
+    marked to be checked."""
+    lines = text.split("\n")
+    for k, line in enumerate(lines):
+        if k != 1:  # the rule under the head
+            _, *cells, _ = re.split(r"(?<!\\)\|", line)
+            r = max(k - 1, 0)
+            lines[k] = "| " + " | ".join(_inline(c.strip(), (r, j) in unsure) for j, c in enumerate(cells)) + " |"
+    return "\n".join(lines)
 
 
 def _label_out(text: str) -> str:
@@ -627,7 +661,8 @@ def to_markdown(title: str | None, date: str | None, lines: list[str], unsure=fr
     left-aligned, each written line a paragraph of its own except that a wrapped sentence stays one; formulas
     displayed and centered, consecutive ones (one solution's steps) in one block aligned at their relations; a
     problem label in bold, before a formula on a line of its own above it; a proof's numbered steps with their
-    reasons one table. The math of the lines numbered in unsure is colored (DOUBT), to be checked."""
+    reasons one table. The math of the lines numbered in unsure is colored (DOUBT), to be checked, words alone are
+    marked CHECK; a table's cells are in it one by one, as (line, row, column)."""
     blocks = [f"# {title or date or 'Untitled'}"] + ([f"*{date}*"] if title and date else [])
     rows, steps, para, last = [], [], [], None  # pending display rows, proof steps, paragraph lines; para's last line
 
@@ -645,7 +680,7 @@ def to_markdown(title: str | None, date: str | None, lines: list[str], unsure=fr
     for n, text in enumerate(lines):
         if text.startswith("|"):  # a table, already Markdown
             flush()
-            blocks.append(_inline(text))
+            blocks.append(_table(text, {u[1:] for u in unsure if isinstance(u, tuple) and u[0] == n}))
             continue
         doubt = n in unsure
         text = _label_out(text)
@@ -665,7 +700,7 @@ def to_markdown(title: str | None, date: str | None, lines: list[str], unsure=fr
             rows.append((*parts, doubt))
         elif kind == "label":
             flush()
-            blocks.append(f"**{parts[0]}**")
+            blocks.append(f"**{parts[0]}**" + (f" {CHECK}" if doubt and not parts[1] else ""))
             if parts[1]:
                 rows.append((parts[1], None, doubt))
         elif para and _continues(last, text):
@@ -809,4 +844,5 @@ def read_note(pdf, pages: list[int], predict, assets: Path, link: str,
     for text, box in sorted(placed, key=lambda p: p[1][1], reverse=True):
         at = next((k for k, l in enumerate(lines) if l.box[1] >= box[1]), len(lines))
         lines.insert(at, Line(text, box))
-    return title, to_markdown(title, date, [l.text for l in lines], {k for k, l in enumerate(lines) if l.unsure})
+    unsure = {k for k, l in enumerate(lines) if l.unsure} | {(k, *c) for k, l in enumerate(lines) for c in l.cells}
+    return title, to_markdown(title, date, [l.text for l in lines], unsure)

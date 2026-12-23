@@ -51,6 +51,10 @@ def test_runs_read_together_keep_the_reading_likeliest_to_all_and_mark_where_the
     assert both.doubts(["one", "two"]) == [("x", False), ("y", True)]  # y: -1.0 - 0.2 beats z: -0.4 - 0.9
     assert both(["two"]) == ["y"]
     assert both.choose(["one"], ["x", "z"]) == ["x"]
+    a.choose = b.choose = lambda images, options: ["x"]
+    assert both.choose_doubts(["one"], ["x", "z"]) == [("x", False)]
+    b.choose = lambda images, options: ["z"]
+    assert both.choose_doubts(["one"], ["x", "z"]) == [("x", True)]
 
 
 def test_a_run_checked_with_others_keeps_its_reading_and_is_unsure_where_any_reads_differently():
@@ -65,6 +69,10 @@ def test_a_run_checked_with_others_keeps_its_reading_and_is_unsure_where_any_rea
     assert checked.doubts(["one", "two", "three"]) == [("x", False), ("y", True), ("w", True)]
     assert checked(["two"]) == ["y"]
     assert checked.choose(["one"], ["x", "z"]) == ["z"]  # a's own choice
+    assert checked.choose_doubts(["one"], ["x", "z"]) == [("z", False)]
+    other = run({})
+    other.choose = lambda images, options: options[:1]
+    assert inference.check_with(a, other).choose_doubts(["one"], ["x", "z"]) == [("z", True)]
     a.doubts = lambda images: [("x", True)]  # combined runs that already disagree stay unsure
     assert inference.check_with(a, run({"one": "x"})).doubts(["one"]) == [("x", True)]
 

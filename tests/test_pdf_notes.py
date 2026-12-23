@@ -5,7 +5,7 @@ import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 from PIL import Image
 
-from im2tex.ink import PdfStroke
+from im2tex.ink import PdfStroke, Table
 from im2tex.pdf_notes import (Line, _image, _read, _side_by_side, _split_row, _two_problems, group_notes,
                               join_side_notes, latex, markdown_table, note_lines, read_lines, read_note, read_page,
                               to_markdown, typed_lines, written_lines)
@@ -161,6 +161,44 @@ def test_a_line_the_runs_read_differently_is_unsure():
     assert read_lines([[_stroke(10, 100, 5)]], predict) == [Line("$$x$$", (10, 100, 15, 105), False)]
     predict.doubts = lambda images: [("$ x $", True)]
     assert read_lines([[_stroke(10, 100, 5)]], predict) == [Line("$$x$$", (10, 100, 15, 105), True)]
+
+
+def test_a_mended_reading_is_unsure():
+    predict = lambda images: [r"$ F ( c ) = 1"]  # a $ missing
+    predict.choose = lambda images, options: options[1:2]
+    assert _read([_stroke(10, 100, 5)], predict) == (r"$ F ( c ) = 1 $", True)
+    predict = lambda images: ["$ x $ a $ 2 $"]  # a sign read as a word
+    predict.choose = lambda images, options: options[:1]
+    assert _read([_stroke(10, 100, 5)], predict) == ("$ x + 2 $", True)
+
+
+def _table(n, m):
+    rows = [[[_stroke(20 * j, 20 * i, 5 + i + 0.1 * j)] for j in range(m)] for i in range(n)]
+    return Table([s for row in rows for c in row for s in c], rows)
+
+
+def test_a_tables_unsure_cells_are_its_own():
+    table = _table(3, 3)
+    odd = _image(table.rows[1][2]).tobytes()
+    predict = lambda images: ["T"] * len(images)
+    predict.doubts = lambda images: [("T", True) for _ in images]
+    predict.choose = lambda images, options: ["T"] * len(images)
+    predict.choose_doubts = lambda images, options: [("T", im.tobytes() == odd) for im in images]
+    line, = read_lines([table], predict)  # a truth table: the head as read, the body by its choices
+    assert line.unsure and {(r, j) for r, j in line.cells if r} >= {(1, 2)}
+    assert {(0, 0), (0, 1), (0, 2)} <= line.cells
+    del predict.doubts
+    predict.choose_doubts = lambda images, options: [("T", False) for _ in images]
+    line, = read_lines([table], predict)
+    assert not line.unsure and not line.cells
+
+
+def test_unsure_table_cells_and_words_are_marked_in_markdown():
+    check = r"$\color{orange}\text{(?)}$"
+    table = markdown_table([["$ | x | $", "q"], ["T", "$ 1 $"], ["F", "$ 2 $"]])
+    assert to_markdown("T", None, [table, "So it holds", "3.", "4."], {(0, 0, 0), (0, 1, 0), (0, 2, 1), 1, 2}) == (
+        "# T\n\n| $\\color{orange} \\|x\\|$ | q |\n|---|---|\n" + f"| T {check} | $1$ |\n"
+        "| F | $\\color{orange} 2$ |\n\n" + f"So it holds {check}\n\n**3.** {check}\n\n**4.**\n")
 
 
 def test_a_handwritten_epsilon_is_written_as_the_hand_writes_it():
