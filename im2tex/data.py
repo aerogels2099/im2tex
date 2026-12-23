@@ -8,7 +8,7 @@ import io
 
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageOps
 
 from im2tex.augment import augment
 from im2tex.tokenizer import LINE
@@ -59,9 +59,20 @@ def to_tensor(img: Image.Image) -> torch.Tensor:
     return torch.from_numpy(255 - np.asarray(img, dtype=np.uint8)).float().div_(255).unsqueeze(0)
 
 
+def dark_on_light(img: Image.Image) -> Image.Image:
+    """A grayscale image with light writing on a dark background (a dark-mode screenshot) inverted, its background
+    made white; any other as it is. Such a background is very dark and even, the writing on it bright; a dim photo of
+    paper is not like that."""
+    a = np.asarray(img)
+    middle = float(np.median(a))
+    if middle < 80 and a.max() > middle + 100 and (np.abs(a - middle) <= 10).mean() > 0.6:
+        return ImageOps.autocontrast(ImageOps.invert(img))
+    return img
+
+
 def preprocess(img: Image.Image, max_h: int, max_w: int, box=None, max_up: float = 2.0) -> torch.Tensor:
-    """Inference path: grayscale, crop to ink, fit. Training adds augmentation (see FormulaDataset)."""
-    img = img.convert("L")
+    """Inference path: grayscale, dark on light, crop to ink, fit. Training adds augmentation (see FormulaDataset)."""
+    img = dark_on_light(img.convert("L"))
     img = img.crop(box or ink_box(img))
     return to_tensor(img.resize(fit(*img.size, max_h, max_w, max_up), Image.BILINEAR))
 

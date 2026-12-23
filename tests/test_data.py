@@ -2,11 +2,11 @@ import io
 
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageOps
 
 from im2tex.augment import (HANDWRITTEN_SYMBOL_PX, PRINTED_SYMBOL_PX, SMALLER_HANDWRITTEN_SYMBOL_PX, augment,
                             draw_scales)
-from im2tex.data import FormulaDataset, SizeBatchSampler, collate, fit, ink_box, planned_sizes, preprocess
+from im2tex.data import FormulaDataset, SizeBatchSampler, collate, dark_on_light, fit, ink_box, planned_sizes, preprocess
 from im2tex.tokenizer import BOS, LINE, train
 
 
@@ -30,6 +30,15 @@ def test_preprocess_is_ink_one_paper_zero():
     x = preprocess(_formula(), 256, 1024)
     assert x.shape[0] == 1 and x.min() >= 0 and x.max() <= 1
     assert x[0, 0, 0] == 0 and x.max() == 1
+
+
+def test_light_writing_on_a_dark_background_is_inverted():
+    img = _formula()
+    dark = Image.fromarray((40 + (255 - np.asarray(img)) * 0.8).astype(np.uint8))  # gray 40, not black
+    assert np.array_equal(preprocess(dark, 256, 1024), preprocess(img, 256, 1024))
+    assert np.array_equal(preprocess(ImageOps.invert(img), 256, 1024), preprocess(img, 256, 1024))
+    dim = Image.fromarray((np.asarray(img) * np.linspace(0.1, 0.5, img.width)).astype(np.uint8))  # a dim photo
+    assert dark_on_light(dim) is dim and dark_on_light(img) is img
 
 
 def test_augment_stays_inside_the_planned_size():
