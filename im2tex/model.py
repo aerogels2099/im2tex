@@ -56,6 +56,16 @@ class Im2Tex(nn.Module):
         pos = self.row_emb.weight[:h, None] + self.col_emb.weight[None, :w]
         return self.proj(f.flatten(2).transpose(1, 2)) + pos.reshape(1, h * w, -1)
 
+    def encode_each(self, images: list[torch.Tensor]):
+        """Images (1, H, W) of any sizes, H and W multiples of 16, each encoded by itself -> (memory padded to the
+        longest (B, S, d_model), mask (B, 1, 1, S) of what is an image's own; None if there is only one image)."""
+        memory = [self.encode(im[None])[0] for im in images]
+        padded = nn.utils.rnn.pad_sequence(memory, batch_first=True)
+        if len(images) == 1:
+            return padded, None
+        lengths = torch.tensor([len(m) for m in memory], device=padded.device)
+        return padded, (torch.arange(padded.shape[1], device=padded.device) < lengths[:, None])[:, None, None]
+
     def decode(self, memory: torch.Tensor, tokens: torch.Tensor) -> torch.Tensor:
         """Logits (B, T, vocab) for decoder inputs tokens (B, T), each position seeing only earlier ones."""
         t = tokens.shape[1]
@@ -82,10 +92,11 @@ class Im2Tex(nn.Module):
                         self._heads(F.linear(memory, w[2 * d:], b[2 * d:]))))
         return out
 
-    def _step(self, tokens, t, cross, cache, cache_len):
+    def _step(self, tokens, t, cross, cache, cache_len, seen=None):
         """Logits (N, vocab) after the decoder inputs at position t, tokens (N,), for N = B * beams rows
         (each image's beams adjacent). Same result as decode()[:, t] in eval mode, but appends this position's
-        self-attention keys and values to cache instead of recomputing earlier positions."""
+        self-attention keys and values to cache instead of recomputing earlier positions. seen: encode_each's
+        mask, the memory each image may attend to."""
         n, d = tokens.shape[0], self.config["d_model"]
         x = self.tok_emb(tokens)[:, None] + self.pos_emb.weight[t]
         for layer, (ck, cv), kv in zip(self.decoder.layers, cross, cache):
@@ -100,7 +111,7 @@ class Im2Tex(nn.Module):
             # An image's beams attend to the same memory: fold them into the query axis, so the cross keys
             # and values are shared instead of copied per beam.
             q = F.linear(layer.norm2(x), w[:d], b[:d]).view(ck.shape[0], -1, ck.shape[1], ck.shape[3])
-            a = F.scaled_dot_product_attention(q.transpose(1, 2), ck, cv)
+            a = F.scaled_dot_product_attention(q.transpose(1, 2), ck, cv, attn_mask=seen)
             x = x + layer.multihead_attn.out_proj(a.transpose(1, 2).reshape(n, 1, d))
             x = x + layer.linear2(layer.activation(layer.linear1(layer.norm3(x))))
         return self.head(self.norm(x))[:, 0]
@@ -109,16 +120,18 @@ class Im2Tex(nn.Module):
     def generate(self, images, bos: int, eos: int, max_len: int | None = None, brace_delta=None, beams: int = 1,
                  stop_loops: bool = False):
         """Beam search (greedy for beams=1) -> (B, T) token ids starting with bos; finished rows are filled
-        with eos. Beams are ranked by total log-probability.
+        with eos. Beams are ranked by total log-probability. images: a batch (B, 1, H, W), or a list of (1, H, W)
+        of different sizes, each read as if it were alone (padding images into a batch changes their readings).
 
         brace_delta: (vocab,) tensor of each token's net '{' minus '}'. With it, a token that would close a
         brace that isn't open is blocked, and a formula can't end while braces are open.
 
         stop_loops: a beam that starts repeating itself (see LOOP_PERIOD) is ended after the first copy of the
         repeated pattern, possibly with braces open. Returns (token ids, (B,) bool: the reading was stopped)."""
-        b, k, device = images.shape[0], beams, images.device
+        b, k, device = len(images), beams, images[0].device
         n, steps = b * k, min(max_len or self.config["max_tokens"], self.config["max_tokens"])
-        cross = self._cross_kv(self.encode(images))
+        memory, seen = (self.encode(images), None) if torch.is_tensor(images) else self.encode_each(images)
+        cross = self._cross_kv(memory)
         cache = [[None, None] for _ in self.decoder.layers]
         tokens = torch.full((n, steps), eos, dtype=torch.long, device=device)
         tokens[:, 0] = bos
@@ -136,7 +149,7 @@ class Im2Tex(nn.Module):
             cut_at = torch.full((n,), steps, device=device)  # where a stopped beam's repeats start
         t = -1
         for t in range(steps - 1):
-            logp = self._step(tokens[:, t], t, cross, cache, steps).float().log_softmax(-1)
+            logp = self._step(tokens[:, t], t, cross, cache, steps, seen).float().log_softmax(-1)
             if brace_delta is not None:
                 logp[depth[:, None] + brace_delta[None] < 0] = float("-inf")
                 logp[depth > 0, eos] = float("-inf")

@@ -110,7 +110,7 @@ def _stroke(x, y, s):
 def test_two_problems_side_by_side_found_as_one_line_are_read_as_two():
     left, right = [_stroke(10, 100, 5), _stroke(20, 100, 6)], [_stroke(40, 100, 5)]
     reads = {_image(left).size: "1. $ x $", _image(right).size: "2. $ y $"}
-    predict = lambda images: [reads.get(images[0].size, "")]
+    predict = lambda images: [reads.get(im.size, "") for im in images]
     halves = _two_problems(left + right, "1. $ x $ 2. $ y $", predict)
     assert [(line.text, line.box) for line in halves] == [("1. $ x $", (10, 100, 26, 106)),
                                                           ("2. $ y $", (40, 100, 45, 105))]
@@ -122,7 +122,7 @@ def test_formulas_side_by_side_read_as_one_are_two():
 
     def reading(a, b):
         reads = {_image(left).size: a, _image(right).size: b}
-        return lambda images: [reads.get(images[0].size, "")]
+        return lambda images: [reads.get(im.size, "") for im in images]
 
     halves = _side_by_side(left + right, r"$$u = \sin x d u = \cos x$$", reading(r"$ u = \sin x $", r"$ d u = \cos x $"))
     assert [(line.text, line.box) for line in halves] == [(r"$$u = \sin x$$", (10, 100, 23, 105)),
@@ -141,19 +141,19 @@ def test_a_reading_with_an_unpaired_dollar_keeps_the_likeliest_mended_one():
     for read, mended in ((r"5. $ e ) $ \{ 0 1 \} $", r"5. e ) $ \{ 0 1 \} $"), (r"$ F ( c ) = \{ 1", r"$ F ( c ) = \{ 1 $")):
         predict = lambda images: [read]
         predict.choose = choose
-        assert _read([_stroke(10, 100, 5)], predict)[0] == mended
+        assert _read([[_stroke(10, 100, 5)]], predict)[0][0] == mended
     predict = lambda images: [r"costs \$ 5 and $ x $"]  # an escaped dollar is text: nothing to mend
-    assert _read([_stroke(10, 100, 5)], predict)[0] == r"costs \$ 5 and $ x $"
+    assert _read([[_stroke(10, 100, 5)]], predict)[0][0] == r"costs \$ 5 and $ x $"
 
 
 def test_a_sign_read_as_the_word_a_between_two_formulas_can_be_one_formula_again():
     seen = []
     predict = lambda images: [r"$ x = 1 $ a $ 2 $"]
     predict.choose = lambda images, options: seen.extend(options) or [options[3]]
-    assert _read([_stroke(10, 100, 5)], predict)[0] == r"$ x = 1 \cdot 2 $"
+    assert _read([[_stroke(10, 100, 5)]], predict)[0][0] == r"$ x = 1 \cdot 2 $"
     assert seen == [r"$ x = 1 + 2 $", r"$ x = 1 - 2 $", r"$ x = 1 = 2 $", r"$ x = 1 \cdot 2 $", r"$ x = 1 \approx 2 $"]
     predict = lambda images: [r"a $ x $ a $ y $"]  # more than the two formulas and the a: left as read
-    assert _read([_stroke(10, 100, 5)], predict)[0] == r"a $ x $ a $ y $"
+    assert _read([[_stroke(10, 100, 5)]], predict)[0][0] == r"a $ x $ a $ y $"
 
 
 def test_a_line_the_runs_read_differently_is_unsure():
@@ -166,10 +166,10 @@ def test_a_line_the_runs_read_differently_is_unsure():
 def test_a_mended_reading_is_unsure():
     predict = lambda images: [r"$ F ( c ) = 1"]  # a $ missing
     predict.choose = lambda images, options: options[1:2]
-    assert _read([_stroke(10, 100, 5)], predict) == (r"$ F ( c ) = 1 $", True)
+    assert _read([[_stroke(10, 100, 5)]], predict)[0] == (r"$ F ( c ) = 1 $", True)
     predict = lambda images: ["$ x $ a $ 2 $"]  # a sign read as a word
     predict.choose = lambda images, options: options[:1]
-    assert _read([_stroke(10, 100, 5)], predict) == ("$ x + 2 $", True)
+    assert _read([[_stroke(10, 100, 5)]], predict)[0] == ("$ x + 2 $", True)
 
 
 def _table(n, m):
@@ -203,7 +203,7 @@ def test_unsure_table_cells_and_words_are_marked_in_markdown():
 
 def test_a_handwritten_epsilon_is_written_as_the_hand_writes_it():
     predict = lambda images: [r"$ \forall \epsilon > 0 , \epsilon _ { 1 } \in \epsilonx $"]
-    assert _read([_stroke(10, 100, 5)], predict)[0] == r"$ \forall \varepsilon > 0 , \varepsilon _ { 1 } \in \epsilonx $"
+    assert _read([[_stroke(10, 100, 5)]], predict)[0][0] == r"$ \forall \varepsilon > 0 , \varepsilon _ { 1 } \in \epsilonx $"
 
 
 def test_a_line_at_a_page_break_is_read_once_and_whole():
@@ -261,7 +261,7 @@ def test_a_note_reads_its_title_and_date_and_leaves_out_footers(tmp_path):
                                                      "MA-UY 1124 Page 1", "PS", "1"]
     assert group_notes(pdf, [1, 2, 3]) == [[1, 2], [3]] and group_notes(pdf, [2, 3]) == [[2], [3]]
     reads = iter(["One", "Two"])  # the line on page 1, then page 2's
-    title, text = read_note(pdf, [1, 2], lambda images: [next(reads)], tmp_path, "pictures")
+    title, text = read_note(pdf, [1, 2], lambda images: [next(reads) for _ in images], tmp_path, "pictures")
     assert title == "5.3-4 Homework"
     assert text == ("# 5.3-4 Homework\n\n*Thursday, September 11, 2025 4:04 PM*\n\nOne\n\n*Attached file: PS1*\n\n"
                     "Two\n")
@@ -291,11 +291,14 @@ def test_the_same_writing_either_side_of_a_page_break_found_twice_is_two_lines_a
 def test_a_note_whose_written_pages_are_all_transcribed_takes_its_lines_from_them(tmp_path):
     pdf = _note_pdf([([("Notes", 73, 50), ("Thursday, September 11, 2025 4:04 PM", 72, 75)],
                       [(100, 200, 8), (110, 200, 9)]), ([], [(100, 300, 7)]), ([], [])])
-    predict = lambda images: ["One"]
+    predict = lambda images: ["One"] * len(images)
+    predict.unchecked = lambda images: checked.append(False) or ["One"] * len(images)
+    checked = []  # the labels are the note's lines: no other run needs to check the readings
     _, text = read_note(pdf, [1, 2, 3], predict, tmp_path, "pictures", {1: "Uno\n", 2: "$$x^2$$\n"})
+    assert checked == [False]
     assert text.endswith("PM*\n\nUno\n\n$$\nx^2\n$$\n")
     _, text = read_note(pdf, [1, 2, 3], predict, tmp_path, "pictures", {1: "Uno\n"})  # page 2 not transcribed: read
-    assert text.endswith("PM*\n\nOne\n\nOne\n")
+    assert text.endswith("PM*\n\nOne\n\nOne\n") and checked == [False]
 
 
 def test_a_page_read_alone_has_its_drawings_as_figures():

@@ -67,7 +67,7 @@ def test_a_run_checked_with_others_keeps_its_reading_and_is_unsure_where_any_rea
     checked = inference.check_with(a, run({"one": "x", "two": "z", "three": "w"}),
                                    run({"one": "x", "two": "y", "three": "v"}))
     assert checked.doubts(["one", "two", "three"]) == [("x", False), ("y", True), ("w", True)]
-    assert checked(["two"]) == ["y"]
+    assert checked(["two"]) == ["y"] and checked.unchecked is a
     assert checked.choose(["one"], ["x", "z"]) == ["z"]  # a's own choice
     assert checked.choose_doubts(["one"], ["x", "z"]) == [("z", False)]
     other = run({})
@@ -93,7 +93,7 @@ def test_both_sizes_keeps_the_surer_reading_stops_loops_and_reads_unenlarged_ima
 
         def generate(self, images, bos, eos, max_len=None, stop_loops=False, **kw):
             self.reads += 1
-            side = "enlarged" if images.shape[-1] > 128 else "native"
+            side = "enlarged" if images[0].shape[-1] > 128 else "native"
             if side == "native":
                 self.max_len = max_len
             if side == self.stops:  # repeated itself: stopped after the first copy, a brace still open

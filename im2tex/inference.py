@@ -11,6 +11,7 @@ from im2tex.model import load_checkpoint
 from im2tex.tokenizer import BOS, EOS, LINE, brace_delta, load
 
 DATA = Path(os.environ.get("IM2TEX_DATA", Path.home() / "im2tex-data"))
+TOGETHER = 32  # images read at once: more is faster, up to the GPU's memory
 
 
 def load_image(path) -> Image.Image:
@@ -24,7 +25,8 @@ def load_image(path) -> Image.Image:
 def load_predictor(run: str = "run7", device: str = "cuda", beams: int = 1, both_sizes: bool = True,
                    lines: bool = False):
     """-> predict(list of PIL images) -> list of LaTeX strings, using <data>/runs/<run>/best.pt. With lines, each
-    image is read as a line of words and math (im2tex/page.py format) instead of one formula.
+    image is read as a line of words and math (im2tex/page.py format) instead of one formula. Images given together are
+    read as they would be alone, only faster.
 
     Images are enlarged up to 2x to fit, which suits renders like the training data but hurts real scans and
     documents. With both_sizes, an image that gets enlarged is also read at its own size, and where the two
@@ -47,16 +49,16 @@ def load_predictor(run: str = "run7", device: str = "cuda", beams: int = 1, both
         raise ValueError(f"{run} was trained before line reading existed")
     autocast = dict(device_type=device, dtype=torch.bfloat16, enabled=device == "cuda")
 
-    def batch(xs):
-        return collate([(x, torch.zeros(1)) for x in xs])[0].to(device)
+    def batch(x):
+        return collate([(x, torch.zeros(1))])[0].to(device)
 
     def read(xs, max_len=None):
         """-> LaTeX strings, their token counts (without <bos> and <eos>) and whether each was stopped for
         repeating itself. A reading stopped early (repeating, or at max_len) gets its open braces closed."""
         eos = tok.token_to_id(EOS)
         with torch.autocast(**autocast):
-            out, looped = model.generate(batch(xs), start, eos, max_len=max_len, brace_delta=delta, beams=beams,
-                                         stop_loops=True)
+            out, looped = model.generate([batch(x)[0] for x in xs], start, eos, max_len=max_len,
+                                         brace_delta=delta, beams=beams, stop_loops=True)
         unclosed = delta[out].sum(1).clamp(min=0).tolist()
         ids = [row + [close] * d for row, d in zip(out.tolist(), unclosed)]
         return tok.decode_batch(ids), (out[:, 1:] != eos).sum(1).tolist(), looped.tolist()
@@ -66,10 +68,13 @@ def load_predictor(run: str = "run7", device: str = "cuda", beams: int = 1, both
         ids = torch.tensor([tok.encode(latex).ids[: model.config["max_tokens"]]], device=device)  # <bos> ... <eos>
         ids[0, 0] = start
         with torch.autocast(**autocast):
-            logits = model(batch([x]), ids[:, :-1])
+            logits = model(batch(x), ids[:, :-1])
         return logits.float().log_softmax(-1).gather(-1, ids[:, 1:, None]).mean().item()
 
     def predict(images):
+        return [text for i in range(0, len(images), TOGETHER) for text in read_group(images[i:i + TOGETHER])]
+
+    def read_group(images):
         big = [preprocess(im, args["max_h"], args["max_w"]) for im in images]
         out, lengths, looped = read(big)
         if not both_sizes:
@@ -136,7 +141,8 @@ def combine(*predictors):
 def check_with(predict, *others):
     """A predictor (one run's, or runs' combined) checked with other runs: its readings and choices stay its own, and
     predict.doubts(images) -> (reading, unsure) pairs mark it unsure also where any of the others reads the image
-    differently (choose_doubts: chooses differently). A run that reads better alone than combined keeps its accuracy and still gets marks."""
+    differently (choose_doubts: chooses differently). A run that reads better alone than combined keeps its accuracy and still gets marks.
+    predict.unchecked is the predictor itself, for where the marks aren't used."""
     def doubts(images):
         own = predict.doubts(images) if hasattr(predict, "doubts") else [(t, False) for t in predict(images)]
         alts = [p(images) for p in others]
@@ -152,4 +158,5 @@ def check_with(predict, *others):
         return predict(images)
 
     checked.doubts, checked.choose, checked.choose_doubts = doubts, predict.choose, choose_doubts
+    checked.unchecked = predict
     return checked

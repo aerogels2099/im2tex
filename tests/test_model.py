@@ -61,6 +61,20 @@ def test_beam_search_keeps_images_apart():
         assert (together[i, len(alone):] == EOS).all()
 
 
+def test_images_of_different_sizes_are_read_together_as_they_are_alone():
+    model = _tiny()
+    images = [torch.rand(1, h, w) for h, w in ((32, 64), (16, 160), (48, 32), (64, 256))]
+    together = model.generate(images, BOS, EOS, beams=4)
+    for row, im in zip(together, images):
+        alone = model.generate(im[None], BOS, EOS, beams=4)[0]
+        assert row[:len(alone)].tolist() == alone.tolist() and (row[len(alone):] == EOS).all()
+    memory, seen = model.encode_each(images)
+    cross, cache = model._cross_kv(memory), [[None, None] for _ in model.decoder.layers]
+    logits = model._step(torch.full((4,), BOS), 0, cross, cache, 1, seen)
+    for row, im in zip(logits, images):  # the logits too, not only the tokens they pick
+        assert torch.allclose(row, model.decode(model.encode(im[None]), torch.tensor([[BOS]]))[0, 0], atol=1e-5)
+
+
 @pytest.mark.parametrize("beams", [1, 4])
 def test_generate_never_closes_unopened_braces_or_ends_with_open_ones(beams):
     model = _tiny()

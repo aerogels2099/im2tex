@@ -106,12 +106,18 @@ def _splits(text: str) -> bool:
     return True
 
 
-def _doubts(image, predict) -> tuple[str, bool]:
-    """An image's reading, and whether the runs reading it (inference.combine, check_with) read it differently."""
-    return predict.doubts([image])[0] if hasattr(predict, "doubts") else (predict([image])[0], False)
+def _doubts(images, predict) -> list[tuple[str, bool]]:
+    """Images' readings, and whether the runs reading them (inference.combine, check_with) read them differently."""
+    return predict.doubts(images) if hasattr(predict, "doubts") else [(t, False) for t in predict(images)]
 
 
-def _read(strokes, predict) -> tuple[str, bool]:
+def _read(lines, predict) -> list[tuple[str, bool]]:
+    """Lines of strokes, read together -> each one's reading, mended (_mend), and whether it is unsure."""
+    images = [_image(strokes) for strokes in lines]
+    return [_mend(im, text, unsure, predict) for im, (text, unsure) in zip(images, _doubts(images, predict))]
+
+
+def _mend(image, text: str, unsure: bool, predict) -> tuple[str, bool]:
     """A line's reading, and whether it is unsure: the runs reading it read it differently, or it was mended in one
     of the two ways below. One with an unpaired $ ("$ e ) $ \\{ 0 1 \\} $", "$ F ( c ) = \\{ ...") would break its
     page's text and math, so of the readings with one $ taken out, or one added at an end, that split, the model's
@@ -120,8 +126,6 @@ def _read(strokes, predict) -> tuple[str, bool]:
     becomes one formula with the sign the model finds likeliest (it would keep its own reading if asked). An
     epsilon is written \\varepsilon, the shape a hand writes (MathWriting labels every handwritten one
     \\epsilon, so the model reads them so)."""
-    image = _image(strokes)
-    text, unsure = _doubts(image, predict)
     text = text.strip()
     if not _splits(text):
         options = [(text[:m.start()] + text[m.end():]).strip() for m in re.finditer(r"(?<!\\)\$ ?", text)]
@@ -133,9 +137,9 @@ def _read(strokes, predict) -> tuple[str, bool]:
     return re.sub(r"\\epsilon(?![a-zA-Z])", r"\\varepsilon", text), unsure
 
 
-def _line(strokes, predict) -> Line:
-    """Strokes -> their Line: read (_read), as a display formula if it is all math."""
-    text, unsure = _read(strokes, predict)
+def _line(strokes, reading: tuple[str, bool]) -> Line:
+    """Strokes and their reading (_read) -> their Line, as a display formula if it is all math."""
+    text, unsure = reading
     return Line(as_display(text), _union([s.box for s in strokes]), unsure)
 
 
@@ -206,7 +210,7 @@ def _two_problems(strokes, text: str, predict) -> list[Line] | None:
                for j, (k, c) in enumerate(parts)):
         return None
     for halves in _cuts(strokes, 1.0, 4):
-        found = [_line(half, predict) for half in halves]
+        found = [_line(half, r) for half, r in zip(halves, _read(halves, predict))]
         if LABEL.match(found[1].text.lstrip()):
             return found
     return None
@@ -259,7 +263,7 @@ def _side_by_side(strokes, text: str, predict) -> list[Line] | None:
     if not tokens or _relations(tokens) < 2 or "," in _outside_braces(tokens):
         return None
     for halves in _cuts(strokes, SIDE_GAP, 2):
-        found = [_line(half, predict) for half in halves]
+        found = [_line(half, r) for half, r in zip(halves, _read(halves, predict))]
         left, right = (_formula(l.text) for l in found)
         if (left and right and _relations(left) and _relations(right)
                 and left[-1] not in RELATIONS | BINARY | {","} and right[0] not in RELATIONS):
@@ -278,7 +282,7 @@ def _goes_on(text: str) -> bool:
 
 
 def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
-    """Lines of strokes -> their readings, one at a time (padding in a batch changes readings), in reading order
+    """Lines of strokes -> their readings, in reading order
     with columns of work side by side read one at a time (ink.column_order: a step written later under an
     earlier column joins it), side notes joined. A table is read a cell at a time into a Markdown table: in a
     truth table (most cells read T or F) each cell under the head is whichever of T and F the model finds
@@ -288,10 +292,12 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
     label its first title starts with ("1. m") goes on a line before it. Two problems side by side found as one
     line are read as two (_two_problems), and so are formulas side by side with a wide gap (_side_by_side)."""
     out = []
+    cells = lambda strokes: [c for row in strokes.rows for c in row if c] if isinstance(strokes, Table) else [strokes]
+    readings = iter(_read([c for strokes in lines for c in cells(strokes)], predict))
     for strokes in lines:
         box = _union([s.box for s in strokes])
         if isinstance(strokes, Table):
-            rows = [[_read(c, predict) if c else ("", False) for c in row] for row in strokes.rows]
+            rows = [[next(readings) if c else ("", False) for c in row] for row in strokes.rows]
             unsure = {(r, j) for r, row in enumerate(rows) for j, (_, doubt) in enumerate(row) if doubt}
             rows = [[text for text, _ in row] for row in rows]
 
@@ -312,13 +318,14 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
                     values = [j for j, c in enumerate(row) if j and c]
                     if len(values) < 2:
                         continue
-                    read, doubt = _doubts(_row_image([row[j] for j in values], h), predict)
+                    (read, doubt), = _doubts([_row_image([row[j] for j in values], h)], predict)
                     for j, v in zip(values, _split_row(read, len(values)) or []):
                         keep(r, j, v, doubt)
                 values = [re.sub(r"[\s$]", "", c) for row in rows for c in row[1:] if c]
                 if len(rows) == 2 and sum(bool(NUMBER_CELL.fullmatch(v)) for v in values) < 0.6 * len(values):
-                    for row in strokes.rows:  # two rows of something else that lined up: lines after all
-                        out.append(_line([s for c in row for s in c], predict))
+                    # two rows of something else that lined up: lines after all
+                    whole = [[s for c in row for s in c] for row in strokes.rows]
+                    out += [_line(row, r) for row, r in zip(whole, _read(whole, predict))]
                     continue
             m = LABEL.match(rows[0][0])
             if m and rows[0][0][m.end():m.end() + 1] in (" ", ""):
@@ -326,7 +333,7 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
                 rows[0][0] = rows[0][0][m.end():].strip()
             out.append(Line(markdown_table(rows), box, bool(unsure), frozenset(unsure)))
         else:
-            line = _line(strokes, predict)
+            line = _line(strokes, next(readings))
             out += _two_problems(strokes, line.text, predict) or _side_by_side(strokes, line.text, predict) or [line]
     h = _height([s for strokes in lines for s in strokes])
     if lines and isinstance(lines[0][0], Blob):  # not in writing order
@@ -860,8 +867,9 @@ def read_note(pdf, pages: list[int], predict, assets: Path, link: str,
     date = next((t.text for t in head if DATE.search(t.text)), None)
     title = " ".join(t.text for t in sorted(head, key=lambda t: t.box[1]) if not DATE.search(t.text)) or None
 
-    lines = read_lines(ink, predict)
-    if labels is not None and all(n in labels for n, s in zip(pages, strokes) if s):
+    labelled = labels is not None and all(n in labels for n, s in zip(pages, strokes) if s)
+    lines = read_lines(ink, getattr(predict, "unchecked", predict) if labelled else predict)  # labels are never unsure
+    if labelled:
         lines = written_lines(lines, [labels[n] for n in pages if n in labels])
     for text, box in sorted(placed, key=lambda p: p[1][1], reverse=True):
         at = next((k for k, l in enumerate(lines) if l.box[1] >= box[1]), len(lines))
