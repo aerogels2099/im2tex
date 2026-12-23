@@ -8,7 +8,8 @@ by others that read it too (inference.check_with); in the Markdown the math of a
 is orange, to check. Runs joined by + read together (inference.combine), keeping the reading they find likeliest.
 With --labels,
 a note whose pages with writing are all transcribed (as for training: ...p<page number>.txt in the page format)
-takes its lines from the transcriptions, the reading only placing them.
+takes its lines from the transcriptions, the reading only placing them. A note already in the folder that would
+change (fixed by hand, or read by another run) is kept, and the new one written beside it as "<note> (new).md".
 
     python scripts/read_pdf.py notes.pdf --pages 3 5-7 [--run run10] [--check run8 run9] [--beams 4] [--cpu] \
         [--jsonl pages.jsonl]
@@ -36,6 +37,15 @@ def page_numbers(specs, count):
         a, _, b = s.partition("-")
         out += range(int(a), int(b or a) + 1)
     return out
+
+
+def save_note(path: Path, text: str) -> Path:
+    """Write a note, unless a different one is there already (it may have been fixed by hand): then the new one goes
+    beside it. -> where it was written."""
+    if path.exists() and path.read_text(encoding="utf-8") != text:
+        path = path.with_name(f"{path.stem} (new).md")
+    path.write_text(text, encoding="utf-8")
+    return path
 
 
 if __name__ == "__main__":
@@ -75,9 +85,10 @@ if __name__ == "__main__":
             stem = re.sub(r'[\\/:*?"<>|]+', "-", title).strip() if title else f"page {note[0]}"
             if stem in written:
                 stem += f" (p{note[0]})"
-            written.add(stem)
-            (args.markdown / f"{stem}.md").write_text(text, encoding="utf-8")
-            print(f"{args.markdown / stem}.md  (pages {note[0]}-{note[-1]})")
+            written.add(stem.lower())
+            path = args.markdown / f"{stem}.md"
+            saved = save_note(path, text)
+            print(f"{saved}  (pages {note[0]}-{note[-1]})" + ("" if saved == path else f": {path.name} differs, kept"))
     else:
         rows = []
         for n in pages:

@@ -26,7 +26,8 @@ checking against the page, as is a table's cell, and words alone are followed by
 aside to test them, three quarters of `run10`'s wrongly read formulas sat on the 36 in 100 lines that were orange).
 With `--labels transcriptions/` (pages transcribed
 as for teaching it your handwriting, below), a note whose pages with writing are all transcribed takes its lines
-from them, the reading only placing them among its pictures.
+from them, the reading only placing them among its pictures. A note already in the folder that would change, such as
+one you fixed by hand, is kept, and the new one saved beside it as `<note> (new).md`.
 
 ## Setup (WSL2 Ubuntu 24.04, no sudo)
 
