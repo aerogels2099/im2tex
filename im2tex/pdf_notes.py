@@ -1,11 +1,11 @@
-"""Handwritten notes in a PDF whose ink is vector strokes (OneNote's export) -> text with $...$ math, a page at a
-time, or Markdown, a note at a time.
+"""Handwritten notes in a PDF, its ink vector strokes (OneNote's export) or its pages scans of paper (scan.py) ->
+text with $...$ math, a page at a time, or Markdown, a note at a time.
 
 OneNote prints a note's title and date at the top of its first page and a footer on every page. Its pages overlap:
 the bottom of one page is drawn again at the top of the next, so a line near a page break is cut on one page or on
 both. A note's lines are found a page at a time, then joined at the page breaks."""
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +16,7 @@ from rapidfuzz.distance import Levenshtein
 from im2tex.ink import (PdfStroke, Table, column_order, find_drawings, find_tables, ink_lines, pdf_strokes,
                         render_ink)
 from im2tex.page import PageError, align, comparable, line_label, split_page
+from im2tex.scan import Blob, drawn, page_blobs, render_blobs, scan_order, shifted
 
 PAGE_SHIFT = 734.0  # pt from a page's top to the next one's in OneNote's export, when no shared strokes tell
 DATE = re.compile(r"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \w+ \d{1,2}, \d{4}")
@@ -86,7 +87,14 @@ def join_side_notes(lines: list[Line]) -> list[Line]:
     return out
 
 
+def page_strokes(page) -> list[PdfStroke]:
+    """The handwriting on a page: its vector ink, or, on a page that is a scan, the blobs of ink on it."""
+    return pdf_strokes(page) or page_blobs(page)
+
+
 def _image(strokes) -> Image.Image:
+    if isinstance(strokes[0], Blob):
+        return Image.fromarray(render_blobs(strokes)).convert("RGB")
     return Image.fromarray(render_ink([q for s in strokes for q in s.outlines], filled=True)).convert("RGB")
 
 
@@ -140,17 +148,21 @@ def _height(strokes) -> float:
 def _row_image(cells: list[list[PdfStroke]], h: float) -> Image.Image:
     """A table row's cells redrawn side by side as one line, a comma drawn after each but the last: read so, its
     numbers have the context of a list (a lone 3 reads as a brace)."""
-    outlines, x = [], 0.0
+    outlines, blobs, x = [], [], 0.0
     base = float(np.median([max(s.box[3] for s in c) for c in cells]))
     for k, c in enumerate(cells):
         x0, x1 = min(s.box[0] for s in c), max(s.box[2] for s in c)
         outlines += [q + [x - x0, 0.0] for s in c for q in s.outlines]
+        blobs += [shifted(s, x - x0) for s in c if isinstance(s, Blob)]
         x += x1 - x0
         if k < len(cells) - 1:
             cx, cy = x + 0.35 * h, base - 0.1 * h
             outlines.append(np.array([[cx, cy], [cx + 0.14 * h, cy], [cx - 0.05 * h, cy + 0.5 * h],
                                       [cx - 0.17 * h, cy + 0.5 * h]]))
+            blobs += [drawn(outlines[-1], c[0])] if blobs else []
             x += 1.6 * h
+    if blobs:
+        return Image.fromarray(render_blobs(blobs)).convert("RGB")
     return Image.fromarray(render_ink(outlines, filled=True)).convert("RGB")
 
 
@@ -317,6 +329,9 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
             line = _line(strokes, predict)
             out += _two_problems(strokes, line.text, predict) or _side_by_side(strokes, line.text, predict) or [line]
     h = _height([s for strokes in lines for s in strokes])
+    if lines and isinstance(lines[0][0], Blob):  # not in writing order
+        out = [out[k] for k in scan_order([l.box for l in out], h,
+                                          {k for k, l in enumerate(out) if l.text.lstrip().startswith("(")})]
     out = [out[k] for k in column_order([l.box for l in out], h, {k for k, l in enumerate(out) if _goes_on(l.text)},
                                         {k for k, l in enumerate(out) if LABEL.match(l.text.lstrip())})]
     return join_side_notes(out)
@@ -325,7 +340,7 @@ def read_lines(lines: list[list[PdfStroke]], predict) -> list[Line]:
 def read_page(page, predict) -> list[Line]:
     """A page's lines of writing, read, in reading order, and its drawings (find_drawings), each a line "[figure]"
     where it sits. Lines cut by a page break are left out (read_note reads them whole)."""
-    strokes = pdf_strokes(page)
+    strokes = page_strokes(page)
     found = find_drawings(strokes, {i for idx, _ in find_tables(strokes) for i in idx})
     drawn = {i for idx, _ in found for i in idx}
     ink = [line for line in ink_lines([s for i, s in enumerate(strokes) if i not in drawn])
@@ -377,7 +392,8 @@ def group_notes(pdf, pages: list[int]) -> list[list[int]]:
 
 
 def _shifted(s: PdfStroke, dy: float) -> PdfStroke:
-    return PdfStroke([q + [0.0, dy] for q in s.outlines], (s.box[0], s.box[1] + dy, s.box[2], s.box[3] + dy), False)
+    return replace(s, outlines=[q + [0.0, dy] for q in s.outlines],
+                   box=(s.box[0], s.box[1] + dy, s.box[2], s.box[3] + dy), clipped=False)
 
 
 def _overlap(a: list[PdfStroke], b: list[PdfStroke]) -> tuple[float, dict]:
@@ -412,7 +428,10 @@ def note_lines(pages: list[list[PdfStroke]]) -> tuple[list[list[PdfStroke]], lis
     for k, strokes in enumerate(pages):
         copies = {}
         if k:
-            shift, copies = _overlap(pages[k - 1], strokes)
+            if pages[k - 1] and isinstance(pages[k - 1][0], Blob):  # sheets of paper: nothing goes on across them
+                shift = max(s.box[3] for s in pages[k - 1]) + 1.0
+            else:
+                shift, copies = _overlap(pages[k - 1], strokes)
             offset += shift
         offsets.append(offset)
         kept = [_shifted(s, offset) for i, s in enumerate(strokes) if i not in copies]
@@ -784,13 +803,16 @@ def read_note(pdf, pages: list[int], predict, assets: Path, link: str,
     and linked as `link`/1.png where they sit, and so are drawings (find_drawings) with a picture they are drawn
     over; an attached file (its icon, its name typed under it) as a line naming it, the file not being in the PDF.
     With labels ({page number: transcription in the page format}) for every page of the note with writing, its
-    lines are the transcribed ones, the reading only placing them (written_lines)."""
-    strokes, drawings = [], []  # each page's strokes that are writing; its drawings' boxes
+    lines are the transcribed ones, the reading only placing them (written_lines). Of a page that is a scan, only
+    the writing and the drawings are taken: its picture is the page itself, its typed text a scanner's own reading."""
+    strokes, drawings, scans = [], [], set()  # each page's strokes that are writing; its drawings' boxes
     for n in pages:
-        page_strokes = pdf_strokes(pdf[n - 1])
-        found = find_drawings(page_strokes, {i for idx, _ in find_tables(page_strokes) for i in idx})
+        ink = page_strokes(pdf[n - 1])
+        if ink and isinstance(ink[0], Blob):
+            scans.add(n)
+        found = find_drawings(ink, {i for idx, _ in find_tables(ink) for i in idx})
         drawn = {i for idx, _ in found for i in idx}
-        strokes.append([s for i, s in enumerate(page_strokes) if i not in drawn])
+        strokes.append([s for i, s in enumerate(ink) if i not in drawn])
         drawings.append([box for _, box in found])
     ink, offsets = note_lines(strokes)
     placed, head = [], []  # pictures and typed lines, placed by position; the first page's top typed lines
@@ -805,7 +827,7 @@ def read_note(pdf, pages: list[int], predict, assets: Path, link: str,
         page = pdf[n - 1]
         icons = []
         for obj in page.get_objects(max_depth=5):
-            if obj.type != pdfium_c.FPDF_PAGEOBJ_IMAGE:
+            if obj.type != pdfium_c.FPDF_PAGEOBJ_IMAGE or n in scans:
                 continue
             left, bottom, right, top = obj.get_bounds()
             box = (left, page.get_height() - top, right, page.get_height() - bottom)
@@ -821,7 +843,7 @@ def read_note(pdf, pages: list[int], predict, assets: Path, link: str,
             x0, y0, x1, y1 = box[0] - 4, box[1] - 4, box[2] + 4, box[3] + 4
             save(page.render(scale=2).to_pil().crop((int(2 * x0), int(2 * y0), int(2 * x1), int(2 * y1))), box, dy)
         names = [[] for _ in icons]
-        for t in typed_lines(page):
+        for t in typed_lines(page) if n not in scans else []:
             x0, y0, x1, _ = t.box
             if y0 > page.get_height() - FOOTER:
                 continue

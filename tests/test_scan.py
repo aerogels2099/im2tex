@@ -1,0 +1,112 @@
+import numpy as np
+import pypdfium2 as pdfium
+from PIL import Image, ImageDraw
+
+from im2tex.ink import ink_lines
+from im2tex.pdf_notes import _image, _row_image, read_note, read_page
+from im2tex.scan import Blob, find_blobs, find_rows, page_blobs, scan_order
+
+
+def _paper(w=1000, h=1300):
+    """Unevenly lit, noisy gray paper with a black border down its right side."""
+    a = np.linspace(230, 140, w)[None] * np.ones((h, 1)) + np.random.default_rng(0).normal(0, 4, (h, w))
+    a[:, -60:-10] = 15
+    return Image.fromarray(a.clip(0, 255).astype(np.uint8))
+
+
+def _word(d, x, y, n, s=40, fill=30):
+    """n letters, each a box of s px, 20 px apart."""
+    for k in range(n):
+        d.rectangle((x + k * (s + 20), y, x + k * (s + 20) + s, y + s), outline=fill, width=5)
+
+
+def test_ink_is_found_on_uneven_paper_without_borders_or_what_shows_through():
+    page = _paper()
+    d = ImageDraw.Draw(page)
+    _word(d, 100, 100, 3)
+    _word(d, 700, 100, 2, fill=20)  # in the dark part of the page
+    _word(d, 100, 600, 3, fill=200)  # the other side's writing
+    blobs = find_blobs(np.asarray(page), 0.5)
+    assert sorted(round(b.box[0]) for b in blobs) == [50, 80, 110, 350, 380]
+    assert all(abs(b.box[3] - b.box[1] - 20.5) < 1.5 for b in blobs)
+
+
+def test_a_fraction_and_an_exponent_stay_on_their_line_between_close_ones():
+    page = Image.new("L", (1000, 700), 240)
+    d = ImageDraw.Draw(page)
+    _word(d, 100, 60, 8)
+    _word(d, 100, 200, 2)  # a line with a fraction
+    _word(d, 240, 150, 2)
+    d.rectangle((230, 215, 350, 220), fill=30)
+    _word(d, 240, 245, 2)
+    _word(d, 380, 200, 2)
+    d.rectangle((485, 180, 500, 196), outline=30, width=4)  # its exponent
+    _word(d, 100, 330, 8)
+    lines = ink_lines(find_rows(find_blobs(np.asarray(page), 0.5)))
+    assert [len(l) for l in lines] == [8, 10, 8]
+
+
+def test_columns_are_read_one_at_a_time_and_a_step_with_its_reason():
+    wide, a1, b1, a2, b2 = (0, 0, 300, 10), (0, 12, 100, 22), (150, 14, 250, 24), (0, 21, 100, 31), (150, 23, 250, 33)
+    assert scan_order([wide, b2, b1, a1, a2], 10.0) == [0, 3, 4, 2, 1]
+    assert scan_order([wide, b2, b1, a1, a2], 10.0, notes={1, 2}) == [0, 3, 2, 4, 1]
+    assert scan_order([a1, (0, 60, 100, 70), (150, 60, 250, 70)], 10.0) == [0, 1, 2]
+
+
+def _scan_pdf(pages, size=(612, 792)):
+    pdf = pdfium.PdfDocument.new()
+    for im in pages:
+        page = pdf.new_page(*size)
+        obj = pdfium.PdfImage.new(pdf)
+        obj.set_bitmap(pdfium.PdfBitmap.from_pil(im.convert("RGB")))
+        obj.set_matrix(pdfium.PdfMatrix().scale(*size))
+        page.insert_obj(obj)
+        page.gen_content()
+    return pdf
+
+
+def _page(*lines):
+    page = Image.new("L", (1700, 2200), 235)
+    d = ImageDraw.Draw(page)
+    for y, n in lines:
+        _word(d, 200, y, n)
+    return page
+
+
+def test_a_scanned_page_is_read_line_by_line_and_a_picture_on_a_page_is_not():
+    pdf = _scan_pdf([_page((300, 2), (500, 5))])
+    predict = lambda images: ["wide" if im.width > 200 else "short" for im in images]
+    assert [l.text for l in read_page(pdf[0], predict)] == ["short", "wide"]
+    boxes = [b.box for b in page_blobs(pdf[0])]
+    assert abs(boxes[0][0] - 72) < 1 and abs(boxes[0][1] - 108) < 1  # 200 and 300 px of 1700 x 2200, in pt
+    small = pdfium.PdfDocument.new()
+    page = small.new_page(612, 792)
+    obj = pdfium.PdfImage.new(small)
+    obj.set_bitmap(pdfium.PdfBitmap.from_pil(_page((300, 2)).convert("RGB")))
+    obj.set_matrix(pdfium.PdfMatrix().scale(300, 400))
+    page.insert_obj(obj)
+    page.gen_content()
+    assert page_blobs(page) == [] and read_page(page, predict) == []
+
+
+def test_scanned_pages_become_one_note_in_order_without_their_own_pictures(tmp_path):
+    pdf = _scan_pdf([_page((300, 2), (2050, 5)), _page((60, 5), (500, 2))])
+    predict = lambda images: ["wide" if im.width > 200 else "short" for im in images]
+    title, text = read_note(pdf, [1, 2], predict, tmp_path / "pictures", "pictures")
+    assert title is None and text.split("\n\n")[1:] == ["short\nwide\nwide\nshort\n"]
+    assert not (tmp_path / "pictures").exists()
+
+
+def test_blobs_are_drawn_alone_and_a_table_row_side_by_side():
+    page = Image.new("L", (900, 400), 240)
+    d = ImageDraw.Draw(page)
+    _word(d, 100, 100, 1)
+    _word(d, 700, 100, 1)
+    _word(d, 100, 160, 5)
+    blobs = find_rows(find_blobs(np.asarray(page), 0.5))
+    top = [b for b in blobs if b.box[1] < 60]
+    assert all(isinstance(b, Blob) for b in top) and len(top) == 2
+    alone = np.asarray(_image(top[:1]).convert("L"))
+    assert alone[:6].min() == 255 and alone[-6:].min() == 255  # nothing of the line under it
+    row = _row_image([[b] for b in top], 20.0)
+    assert row.width < _image(top).width / 2

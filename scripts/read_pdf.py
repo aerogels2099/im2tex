@@ -1,7 +1,7 @@
-"""Read handwritten PDF pages whose ink is vector strokes (OneNote's PDF export) into text with $...$ math: each
-line of writing is found from the strokes, drawn like the training data and read; a line that is all math
-becomes a display formula ($$...$$). Page by page, typed text and pasted pictures are not read and a drawing is
-a line [figure]. With --markdown,
+"""Read handwritten PDF pages into text with $...$ math, their ink vector strokes (OneNote's PDF export) or the pages
+scans of paper (im2tex/scan.py): each line of writing is found, drawn like the training data and read; a line that is
+all math becomes a display formula ($$...$$). Page by page, typed text and pasted pictures are not read and a drawing
+is a line [figure]. With --markdown,
 each note becomes a Markdown file: its typed title and date on top, its pages joined (lines cut by a page break
 read whole), pictures such as printouts saved beside it where they sit. Each line is read by one run and checked
 by others that read it too (inference.check_with); in the Markdown the math of a line any of them reads differently
@@ -26,6 +26,7 @@ import torch
 from im2tex.gpu import cap_memory
 from im2tex.inference import check_with, combine, load_predictor
 from im2tex.pdf_notes import group_notes, read_note, read_page
+from im2tex.scan import page_scan
 
 
 def page_numbers(specs, count):
@@ -83,7 +84,9 @@ if __name__ == "__main__":
             link = f"pictures/p{note[0]}"
             title, text = read_note(pdf, note, predict, args.markdown / link, link, labels)
             stem = re.sub(r'[\\/:*?"<>|]+', "-", title).strip() if title else f"page {note[0]}"
-            if stem in written:
+            if page_scan(pdf[note[0] - 1]):  # no typed title to tell one scanned PDF's note from another's
+                stem = f"{args.pdf.stem} {stem}"
+            if stem.lower() in written:  # Windows file names ignore case
                 stem += f" (p{note[0]})"
             written.add(stem.lower())
             path = args.markdown / f"{stem}.md"

@@ -496,11 +496,13 @@ def find_tables(strokes: list[PdfStroke]) -> list[tuple[list[int], list[list[lis
     return tables + _two_row_tables(boxes, h, taken)
 
 
-def find_lines(boxes, fixed=(), points=None) -> list[list[int]]:
+def find_lines(boxes, fixed=(), points=None, rows=None) -> list[list[int]]:
     """Group strokes, given as boxes in writing order, into lines of writing -> stroke indices per line, in
     reading order: the order the lines were started (notes are written top to bottom, a column at a time), but
     a line squeezed in later above earlier ones comes before them. Groups of strokes in `fixed` (tables) are
-    lines as they are; `points`, each stroke's outline points, if given, let a sloping fraction bar count.
+    lines as they are; `points`, each stroke's outline points, if given, let a sloping fraction bar count. With
+    `rows` (each stroke's row, for a scan, which has no writing order: scan.find_rows), strokes of a row next to each
+    other in the order are a piece to begin with.
 
     A stroke written right after the previous ones, close to them, continues their piece. Pieces written at
     different times merge when they share a row with a small gap, or one sits inside the other, or (after those)
@@ -526,17 +528,20 @@ def find_lines(boxes, fixed=(), points=None) -> list[list[int]]:
             continue
         if pieces:
             box = pieces[-1][1]
-            if (b[1] < box[3] + JOIN_Y * h and b[3] > box[1] - JOIN_Y * h
+            if (rows[i] == rows[pieces[-1][0][-1]] if rows else
+                    b[1] < box[3] + JOIN_Y * h and b[3] > box[1] - JOIN_Y * h
                     and b[0] < box[2] + JOIN_X * h and b[2] > box[0] - BACK_X * h):
                 pieces[-1] = [pieces[-1][0] + [i], _union(box, b)]
                 continue
         pieces.append([[i], b])
     _join_fractions(pieces, boxes, h, points)
-    _merge_rows(pieces, h)
+    if rows is None:
+        _merge_rows(pieces, h)
     while _join_bars(pieces, h):
         pass
-    _merge_rows(pieces, h)
-    _merge_rows(pieces, h, near=True)
+    if rows is None:
+        _merge_rows(pieces, h)
+        _merge_rows(pieces, h, near=True)
 
     def gaps(f, p):
         (fx0, fy0, fx1, fy1), (x0, y0, x1, y1) = f[1], p[1]
@@ -653,7 +658,8 @@ def ink_lines(strokes: list[PdfStroke]) -> list[list[PdfStroke]]:
     boxes = [s.box for s in strokes]
     tables = {tuple(idx): rows for idx, rows in find_tables(strokes)}
     out = []
-    for line in find_lines(boxes, list(tables), [np.concatenate(s.outlines) for s in strokes]):
+    placed = [s.row for s in strokes] if strokes and hasattr(strokes[0], "row") else None  # blobs of a scan
+    for line in find_lines(boxes, list(tables), [np.concatenate(s.outlines) for s in strokes], placed):
         rows = tables.get(tuple(line))
         picked = [strokes[i] for i in line]
         out.append(Table(picked, [[[strokes[i] for i in c] for c in row] for row in rows]) if rows else picked)

@@ -6,12 +6,14 @@ with `$...$`.
 ```bash
 python scripts/predict.py screenshot.png photo.jpg      # one equation per image, cropped close
 python scripts/predict.py --line line.jpg               # one line of handwriting per image
-python scripts/read_pdf.py notes.pdf --pages 3 5-7      # handwritten PDF pages with vector ink (OneNote's export)
+python scripts/read_pdf.py notes.pdf --pages 3 5-7      # handwritten PDF pages: OneNote's export or scanned paper
 python scripts/read_pdf.py notes.pdf --markdown notes/  # each note as a Markdown file
 ```
 
 `read_pdf.py` finds each line of writing from the pen strokes, in the order they were written (a line squeezed
-in later above others comes before them), and prints the page as text with `$...$`, a line that is all math as
+in later above others comes before them), or, on a page that is a scan of paper, from the ink on it, down the page
+and a column at a time (dark pen on plain or lightly ruled paper, scanned straight; less accurate than strokes),
+and prints the page as text with `$...$`, a line that is all math as
 `$$...$$`. Typed text and pasted pictures are not read; ink in white (a white pen on OneNote's dark background) is.
 A table (titles over a rule, columns of cells; a truth
 table or a grid) is read a cell at a time into a Markdown table. With `--markdown`, each note (OneNote prints a
