@@ -124,7 +124,7 @@ Resumable: rerunning the same `--run` continues from `runs/<run>/last.pt` (saved
 Logs go to `runs/<run>/log.jsonl`; `best.pt` is the checkpoint with the best validation exact match on formulas,
 minus the character error rate on lines (`val_cer`) and on your own pages' lines when the shards have them.
 On a Windows laptop, start long jobs through `powershell -ExecutionPolicy Bypass -File scripts\run_awake.ps1 <wsl script>`
-so Windows doesn't sleep partway through; the display still turns off as usual.
+so Windows doesn't sleep partway through. It keeps the display on, because with it off a laptop can cut the GPU's power.
 
 ## Labeling your own images
 
