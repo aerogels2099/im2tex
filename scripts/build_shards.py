@@ -84,5 +84,6 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory(dir=args.out) as cache:
             ds = Dataset.from_generator(rows, features=FEATURES, gen_kwargs={"jobs": jobs},
                                         num_proc=min(args.workers, len(jobs)), cache_dir=cache)
+            (args.out / split / "index.npy").unlink(missing_ok=True)  # of the old rows: index_shards.py makes it anew
             ds.save_to_disk(str(args.out / split), max_shard_size="500MB")
             print(f"{split}: {len(ds)} rows {dict(Counter(ds['source']))} -> {args.out / split}")

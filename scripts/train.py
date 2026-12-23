@@ -24,6 +24,7 @@ from im2tex.model import Im2Tex, load_checkpoint, save_checkpoint
 from im2tex.tokenizer import BOS, EOS, LINE, brace_delta, load
 
 DATA = Path(os.environ.get("IM2TEX_DATA", Path.home() / "im2tex-data"))
+OWN = "ink_pages_valid"  # the user's own pages: few lines, but what the model is for
 
 
 def lr_at(step, args):
@@ -59,6 +60,22 @@ def cer(preds, refs):
     return sum(Levenshtein.distance(p, r) for p, r in zip(preds, refs)) / max(sum(len(r) for r in refs), 1)
 
 
+def repeated(keep, sources, specs):
+    """Row numbers to train on, with those of each SOURCE=K in specs K times. sources: every row's source."""
+    for source, k in (s.split("=") for s in specs):
+        rows = keep[sources[keep] == source]
+        if not len(rows):
+            raise ValueError(f"--repeat {source}={k}: no such source in the shards, only {', '.join(np.unique(sources))}")
+        keep = np.concatenate([keep, *[rows] * (int(k) - 1)])
+    return keep
+
+
+def pick_lines(rows, sources, n):
+    """Line rows to validate on: n at random, and every one of the user's own (OWN)."""
+    some = np.random.default_rng(0).choice(rows, min(n, len(rows)), replace=False)
+    return np.union1d(some, rows[sources[rows] == OWN])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True, help="run name; checkpoints and logs go to <data>/runs/<run>")
@@ -80,7 +97,7 @@ def main():
     ap.add_argument("--layers", type=int, default=6)
     ap.add_argument("--encoder", default="convnext_tiny")
     ap.add_argument("--val-size", type=int, default=1000)
-    ap.add_argument("--val-lines", type=int, default=1000, help="validation rows from the line sources")
+    ap.add_argument("--val-lines", type=int, default=1000, help="validation rows from the line sources, besides all of your own pages'")
     ap.add_argument("--val-every", type=int, default=2000)
     ap.add_argument("--ckpt-every", type=int, default=1000)
     ap.add_argument("--log-every", type=int, default=50)
@@ -110,8 +127,7 @@ def main():
     keep = np.flatnonzero(train_sizes[:, 2] <= args.max_tokens)
     if args.subset:
         keep = np.sort(np.random.default_rng(0).permutation(keep)[: args.subset])
-    for source, k in (r.split("=") for r in args.repeat):
-        keep = np.concatenate([keep, *[keep[train_sources[keep] == source]] * (int(k) - 1)])
+    keep = repeated(keep, train_sources, args.repeat)
     train_set = FormulaDataset(train_rows, train_index, tok, args.max_h, args.max_w, train=True, scales=scales)
     val_set = FormulaDataset(val_rows, val_index, tok, args.max_h, args.max_w, train=False)
     val_sizes = planned_sizes(val_index, args.max_h, args.max_w)
@@ -123,7 +139,7 @@ def main():
         return np.random.default_rng(0).choice(rows, min(n, len(rows)), replace=False)
 
     val_pick = pick(np.flatnonzero(fits & ~is_line), args.val_size)
-    line_pick = pick(np.flatnonzero(fits & is_line), args.val_lines)
+    line_pick = pick_lines(np.flatnonzero(fits & is_line), val_sources, args.val_lines)
     budget = dict(max_pixels=args.max_pixels, max_tokens=args.max_batch_tokens, max_batch=args.max_batch)
     val_batches = list(SizeBatchSampler(val_sizes, val_pick, **budget).batches(np.sort(val_pick)))
     line_batches = list(SizeBatchSampler(val_sizes, line_pick, **budget).batches(np.sort(line_pick)))
@@ -198,7 +214,8 @@ def main():
                 entry |= {"val_line_loss": loss, "val_cer": cer(preds, refs)}
                 for s in np.unique(sources):
                     entry[f"val_cer_{s}"] = cer(*zip(*[(p, r) for p, r, x in zip(preds, refs, sources) if x == s]))
-                score -= entry["val_cer"]  # formulas right and lines read well
+                # Formulas right, lines read well, and the user's own lines counted as much as all lines together.
+                score -= entry["val_cer"] + entry.get(f"val_cer_{OWN}", 0.0)
             if score > best or not (run / "best.pt").exists():
                 best = score
                 save_checkpoint(model, run / "best.pt", step=step, val_exact=entry["val_exact"], score=score)
