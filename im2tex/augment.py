@@ -20,8 +20,9 @@ HANDWRITTEN_SYMBOL_PX = 41
 # lines made from them are long, so fitting them 1024 px wide shrinks them: 27.5 and 33.5 px at the inference
 # size (the margins barely matter on a wide line). GNHK's lines are short photos, half of them limited by width:
 # 33 px at the inference size, about 31 after the margins. IAM-OnDB's lines, drawn like OneNote ink: 35 px where
-# the user's own lines measure 40 the same way.
-SMALLER_HANDWRITTEN_SYMBOL_PX = {"hme100k": 30, "iam": 27, "mixed_lines": 32, "gnhk": 31, "iam_ondb": 35}
+# the user's own lines measure 40 the same way. Lines with larger matrices: 29 px, their dots and signs aside.
+SMALLER_HANDWRITTEN_SYMBOL_PX = {"hme100k": 30, "iam": 27, "mixed_lines": 32, "gnhk": 31, "iam_ondb": 35,
+                                 "matrix_lines": 29}
 
 
 def draw_scales(sources, rng: np.random.Generator) -> np.ndarray:

@@ -41,6 +41,10 @@ SOURCES = {
     # IAM-OnDB's pen-stroke lines drawn like OneNote ink (scripts/prepare_iam_ondb.py). None held out, so the
     # validation lines stay those of earlier runs.
     "iam_ondb": (DATA / "iam_ondb/train", 0.0),
+    # Your pages' training lines as scans of paper have them (scripts/make_scan_lines.py), and lines with larger
+    # matrices (scripts/make_matrix_lines.py).
+    "scan_pages": (DATA / "scan_pages/train", 0.0),
+    "matrix_lines": (DATA / "matrix_lines/train", 0.0),
 }
 FEATURES = Features({"id": Value("string"), "source": Value("string"), "label": Value("string"),
                      "image": Value("binary"), "width": Value("int32"), "height": Value("int32")})

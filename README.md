@@ -61,6 +61,8 @@ python scripts/render_synthetic.py ~/im2tex-data/unimer/train/refs.jsonl --n 500
 python scripts/make_mixed_lines.py --split train --n 150000   # IAM lines cut at word gaps, formulas glued in
 python scripts/make_mixed_lines.py --split val --n 1000
 python scripts/prepare_ink_pages.py notes.pdf transcriptions/ ~/im2tex-data/ink_pages  # optional: your own pages
+python scripts/make_scan_lines.py notes.pdf   # optional: the same lines as a scan of paper has them
+python scripts/make_matrix_lines.py           # optional: matrices up to 6x6, built from MathWriting's small ones
 python scripts/train_tokenizer.py <train refs.jsonl ...> --report <test refs.jsonl ...>
 python scripts/build_shards.py         # train/val -> Arrow shards (~11 GB, 24 files)
 ```
@@ -79,7 +81,8 @@ one file per page named `...p<page number>.txt`. `prepare_ink_pages.py` finds th
 transcriptions and writes the `ink_pages` split, which `build_shards.py` picks up; repeat it in training with
 `--repeat ink_pages=50`. Pages from another PDF, such as practice pages copied out by hand, go in with
 `--also practice.pdf practice_transcriptions/`. They are used for training only, so the validation pages stay the
-same.
+same. `make_scan_lines.py` then draws the training lines again as they look on scanned plain, ruled or grid paper
+(give it the same PDFs, the main one first).
 
 Labels from every dataset go through `im2tex/normalize.py`, which rewrites LaTeX into one canonical
 spelling (`{\bf C}` → `\mathbf { C }`, `x^2_i` → `x _ { i } ^ { 2 }`, `\le` → `\leq`, ...) so formulas that
