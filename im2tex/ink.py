@@ -63,6 +63,7 @@ MERGE_X = 3.0  # pieces written at different times merge when they share a row w
 NEAR_X, NEAR_Y = 2.0, 0.25  # or closer than this side by side, sharing half the shorter one's height (this, rising)
 LEAD_W, LEAD_X = 2.0, 12.0  # a piece this narrow first on its row (a problem's number) joins a line this close right
 FRAGMENT_STROKES, FRAGMENT_W, FRAGMENT_H, FRAGMENT_GAP = 6, 2.5, 4.0, 1.5  # limits (a fraction too), exponents added later
+SIGN_H, LIMIT_GAP = 2.5, 2.4  # a sign this tall (an integral, a bar) takes back limits this close to its ends
 BAR_W, BAR_FLAT, BAR_GAP = 1.5, 0.35, 1.2  # a fraction bar written apart: this wide, flat, its terms this close
 FRAC_W, FRAC_GAP = 1.5, 1.5  # a long fraction bar written with its numerator: this wide, its terms' strokes this close
 SHARE_X = 0.5  # a line written later goes before an earlier one below it when they share this much width
@@ -214,6 +215,44 @@ def _join_fractions(pieces, boxes, h, points=None):
     pieces[:] = [[[i for p in ps for i in p[0]], (min(p[1][0] for p in ps), min(p[1][1] for p in ps),
                                                    max(p[1][2] for p in ps), max(p[1][3] for p in ps))]
                  for ps in groups.values()]
+
+
+def _limits(lines, boxes, h):
+    """A tall narrow sign (an integral, an evaluation bar) takes the few small strokes just under or over its ends from
+    another line, if they are nearer to it than to the rest of that line, not on its row, and have no such sign or
+    fraction bar of their own there: a limit written a little far from its sign, close to the next line."""
+    def apart(a, b):
+        return np.hypot(max(a[0] - b[2], b[0] - a[2], 0), max(a[1] - b[3], b[1] - a[3], 0))
+
+    def sign(b):
+        return b[3] - b[1] >= SIGN_H * h and b[2] - b[0] <= 0.5 * (b[3] - b[1])
+
+    def bar(b):
+        return b[2] - b[0] >= BAR_W * h and b[3] - b[1] <= BAR_FLAT * (b[2] - b[0])
+
+    for line in lines:
+        for x0, y0, x1, y1 in [boxes[i] for i in line[0] if sign(boxes[i])]:
+            for other in lines:
+                for end in (y0, y1):
+                    near = [i for i in other[0] if other is not line and boxes[i][3] - boxes[i][1] <= 1.8 * h
+                            and x0 - 1.5 * h <= (boxes[i][0] + boxes[i][2]) / 2 <= x1 + 2 * h
+                            and apart((x0, end, x1, end), boxes[i]) <= LIMIT_GAP * h
+                            and not y0 + h < (boxes[i][1] + boxes[i][3]) / 2 < y1 - h]
+                    if not near or len(near) > FRAGMENT_STROKES:
+                        continue
+                    box = [f(boxes[i][k] for i in near) for k, f in enumerate((min, min, max, max))]
+                    rest = [boxes[i] for i in other[0] if i not in near]
+                    row = [b for b in rest if max(b[0] - box[2], box[0] - b[2]) <= 4 * h]
+                    middle = (box[1] + box[3]) / 2
+                    if any(apart(b, box) <= (LIMIT_GAP * h if sign(b) or bar(b) else apart((x0, y0, x1, y1), box))
+                           for b in rest) or row and \
+                            min(b[1] for b in row) <= middle <= max(b[3] for b in row):
+                        continue
+                    line[0], line[1] = line[0] + near, _union(line[1], box)
+                    other[0] = [i for i in other[0] if i not in near]
+                    if rest:
+                        other[1] = tuple(f(b[k] for b in rest) for k, f in enumerate((min, min, max, max)))
+    lines[:] = [p for p in lines if p[0]]
 
 
 def _shares(a, b) -> bool:
@@ -576,6 +615,7 @@ def find_lines(boxes, fixed=(), points=None, rows=None) -> list[list[int]]:
             host = min(right, key=lambda p: p[1][0])
             host[0], host[1] = host[0] + f[0], _union(host[1], f[1])
             lines = [p for p in lines if p is not f]
+    _limits(lines, boxes, h)
     for g in fixed:
         lines.append([list(g), (min(boxes[i][0] for i in g), min(boxes[i][1] for i in g),
                                 max(boxes[i][2] for i in g), max(boxes[i][3] for i in g))])

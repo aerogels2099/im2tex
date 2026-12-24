@@ -27,6 +27,22 @@ def test_a_limit_added_later_joins_its_line():
     assert lines == [[0, 1, 2, 3, 4, 9], [5, 6, 7, 8]]
 
 
+def test_a_limit_near_the_next_line_goes_back_to_its_sign():
+    integral = [(0, 0, 5, 20)] + _letters(12, 7, 6)
+    limit = [(1, 32, 3, 37)]  # 2 letters under the sign
+    below = _letters(11.5, 45.5, 6)
+    lines = find_lines(integral + limit + below)
+    assert sorted(map(sorted, lines)) == [list(range(8)), list(range(8, 14))]
+
+
+def test_a_numerator_under_a_tall_bracket_stays_over_its_bar():
+    top = _letters(0, 7, 6) + [(40, 0, 45, 20)]
+    fraction = [(40, 26, 44, 32), (36, 34, 50, 35), (40, 37, 44, 43)]
+    below = _letters(0, 32, 6)
+    lines = find_lines(top + below + fraction)
+    assert sorted(map(sorted, lines)) == [list(range(7)), list(range(7, 16))]
+
+
 def test_a_fraction_written_later_as_a_limit_joins_its_line():
     integral = [(10, 10, 14, 30)] + _letters(18, 15, 4)
     below = _letters(10, 60, 4)
