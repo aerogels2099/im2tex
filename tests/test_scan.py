@@ -82,6 +82,28 @@ def test_a_fraction_and_an_exponent_stay_on_their_line_between_close_ones():
     assert [len(l) for l in lines] == [8, 10, 8]
 
 
+def test_a_matrix_stays_in_one_line_with_its_brackets_whatever_their_shape():
+    def bracket(d, x, y0, y1, kind, side):  # side 1 opens, -1 closes
+        if kind == "(":
+            d.line([(x + side * 30 * (2 * k / 20 - 1) ** 2, y0 + (y1 - y0) * k / 20) for k in range(21)], fill=30, width=5)
+        else:
+            hook = 25 * side if kind == "[" else 0
+            d.line([(x + hook, y0), (x, y0), (x, y1), (x + hook, y1)], fill=30, width=5)
+
+    for kind in "([|":
+        page = Image.new("L", (1000, 1000), 240)
+        d = ImageDraw.Draw(page)
+        _word(d, 100, 60, 10)
+        for row in range(4):
+            for col in range(4):
+                d.rectangle((250 + 110 * col, 200 + 100 * row, 290 + 110 * col, 240 + 100 * row), outline=30, width=5)
+        bracket(d, 200, 180, 560, kind, 1)
+        bracket(d, 680, 190, 550, kind, -1)
+        _word(d, 100, 350, 1)  # what it is equal to
+        _word(d, 100, 620, 10)
+        assert [len(l) for l in ink_lines(find_rows(find_blobs(np.asarray(page), 0.5)))] == [10, 19, 10], kind
+
+
 def test_columns_are_read_one_at_a_time_and_a_step_with_its_reason():
     wide, a1, b1, a2, b2 = (0, 0, 300, 10), (0, 12, 100, 22), (150, 14, 250, 24), (0, 21, 100, 31), (150, 23, 250, 33)
     assert scan_order([wide, b2, b1, a1, a2], 10.0) == [0, 3, 4, 2, 1]

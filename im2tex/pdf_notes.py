@@ -15,7 +15,7 @@ from rapidfuzz.distance import Levenshtein
 
 from im2tex.ink import (PdfStroke, Table, column_order, find_drawings, find_tables, ink_lines, pdf_strokes,
                         render_ink)
-from im2tex.page import PageError, align, comparable, line_label, split_page
+from im2tex.page import PageError, align, bracketed, comparable, line_label, split_page
 from im2tex.scan import Blob, drawn, page_blobs, render_blobs, scan_order, shifted
 
 PAGE_SHIFT = 734.0  # pt from a page's top to the next one's in OneNote's export, when no shared strokes tell
@@ -475,7 +475,8 @@ def _continues(prev: str, line: str) -> bool:
 def latex(tokens: list[str]) -> str:
     """The model's LaTeX, one token per space-separated piece, -> source as a person writes it: x^2, \\frac{1}{2},
     \\int_0^1 2^x dx, spaces around relations and binary operators. An evaluation bar (| with limits, not closing
-    an absolute value) becomes \\Big|."""
+    an absolute value) becomes \\Big|, and a matrix's brackets are as tall as it is."""
+    tokens = bracketed(" ".join(tokens)).split()
     toks, k, open_abs = [], 0, False
     while k < len(tokens):
         t, nxt = tokens[k], tokens[k + 1] if k + 1 < len(tokens) else ""

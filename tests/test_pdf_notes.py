@@ -33,6 +33,8 @@ def test_latex_is_written_compactly():
     assert latex(r"\int _ { 0 } ^ { 1 } 2 ^ { x } d x".split()) == r"\int_0^1 2^x dx"
     assert latex(r"= - 3 x ^ { 2 } + 2 x , x \in \mathbb { R }".split()) == r"= -3x^2 + 2x, x \in \mathbb{R}"
     assert latex(r"| x | ^ { 2 } = x ^ { 1 0 }".split()) == r"|x|^2 = x^{10}"  # an absolute value keeps its bar
+    assert (latex(r"| A | = | \begin{matrix} 1 & 2 \\ 3 & 4 \end{matrix} |".split())
+            == r"|A| = \begin{vmatrix}1 &2 \\ 3 &4\end{vmatrix}")
 
 
 def test_a_solution_is_one_centered_block_aligned_at_its_relations():

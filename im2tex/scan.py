@@ -24,6 +24,7 @@ RULES, SPAN, EVEN = 4, 0.5, 0.12  # ruled paper: this many lines this much of th
 MARGIN = 0.8  # on ruled paper a line down this much of the page is its margin
 STRIP = 32  # pixels: a rule is followed across the page in steps this wide, so it may tilt or bend
 TALL = 3.0  # a blob taller than this (an integral sign, a brace) is no term or limit itself
+BRACKET, BENT = (3.0, 25.0), 0.015  # a matrix's bracket: this tall, its ends this far (of its height) left or right
 
 
 @dataclass
@@ -166,9 +167,34 @@ def find_blobs(gray: np.ndarray, scale: float) -> list[Blob]:
     return [b for b, t in zip(out, thickness) if t < THICK * pen]
 
 
-def _units(b: np.ndarray, h: float) -> list[list[int]]:
-    """Blobs' boxes -> groups that belong together whatever row they are near: a fraction's bar with what is right
-    above and below it, an integral sign or a sum with its limits."""
+def _brackets(blobs: list[Blob], b: np.ndarray, h: float) -> list[tuple[int, int]]:
+    """Pairs of tall brackets, or of lines around a determinant, side by side and as tall: what is between them is
+    a matrix. A bracket is told from its middle, which is left of its ends in ( and [, right of them in ) and ]."""
+    w, t = b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]
+    side = {}  # 1 opens, -1 closes, 0 either
+    for i in np.flatnonzero((t >= BRACKET[0] * h) & (t <= BRACKET[1] * h) & (w <= 0.4 * t)):
+        ink = 1 - blobs[i].pixels
+        rows = ink.sum(1)
+        x = (ink * np.arange(ink.shape[1])).sum(1) / np.maximum(rows, 1e-6)
+        x = np.interp(np.arange(len(x)), np.flatnonzero(rows > 0), x[rows > 0])
+        n = max(len(x) // 12, 1)
+        bend = ((x[:n].mean() + x[-n:].mean()) / 2 - x[len(x) // 3:-(len(x) // 3)].mean()) / len(x)
+        side[i] = int(np.sign(bend)) if abs(bend) >= BENT and w[i] >= 0.08 * t[i] else 0  # (a leaning line)
+    pairs, used = [], set()
+    for i in sorted(side, key=lambda i: b[i, 0]):
+        right = [j for j in side if b[j, 0] > b[i, 2] and side[j] <= 0 and j not in used
+                 and min(b[i, 3], b[j, 3]) - max(b[i, 1], b[j, 1]) >= 0.7 * max(t[i], t[j])
+                 and (side[i] or side[j] or b[j, 0] - b[i, 2] <= 3 * t[i])]  # (two integral signs are further apart)
+        if side[i] >= 0 and i not in used and right:  # a line between ( and ) is a matrix's own
+            j = min(right, key=lambda j: (side[i] > 0 and side[j] == 0, b[j, 0]))
+            pairs.append((i, j))
+            used |= {i, j}
+    return pairs
+
+
+def _units(blobs: list[Blob], b: np.ndarray, h: float) -> list[list[int]]:
+    """Blobs and their boxes -> groups that belong together whatever row they are near: a matrix with its brackets,
+    a fraction's bar with what is right above and below it, an integral sign or a sum with its limits."""
     root = list(range(len(b)))
 
     def find(k):
@@ -177,9 +203,15 @@ def _units(b: np.ndarray, h: float) -> list[list[int]]:
         return k
 
     w, t, x = b[:, 2] - b[:, 0], b[:, 3] - b[:, 1], (b[:, 0] + b[:, 2]) / 2
+    y, pairs = (b[:, 1] + b[:, 3]) / 2, _brackets(blobs, b, h)
+    for i, j in pairs:
+        top, bottom = min(b[i, 1], b[j, 1]), max(b[i, 3], b[j, 3])
+        for k in np.flatnonzero((x >= b[i, 0]) & (x <= b[j, 2]) & (y >= top) & (y <= bottom)):
+            root[find(k)] = find(i)
+    paired = {i for p in pairs for i in p}
     flat = (w >= 0.5 * h) & (t <= 0.35 * w)
     for i in range(len(b)):
-        bar, sign = flat[i] and w[i] >= BAR_W * h, t[i] >= 1.8 * h and w[i] <= 0.6 * t[i]
+        bar, sign = flat[i] and w[i] >= BAR_W * h, t[i] >= 1.8 * h and w[i] <= 0.6 * t[i] and i not in paired
         if not bar and not sign:
             continue
         side, reach = (0.2, TERM) if bar else (0.6, LIMIT)
@@ -212,7 +244,7 @@ def find_rows(blobs: list[Blob]) -> list[Blob]:
     boxes = np.array([s.box for s in blobs])
     heights = boxes[:, 3] - boxes[:, 1]
     h = float(np.median(heights[heights > 1.0])) if (heights > 1.0).any() else 5.0
-    units = _units(boxes, h)
+    units = _units(blobs, boxes, h)
     b = np.array([(*boxes[u, :2].min(0), *boxes[u, 2:].max(0)) for u in units])
     t, y = b[:, 3] - b[:, 1], (b[:, 1] + b[:, 3]) / 2
     across = np.maximum(b[:, None, 0], b[None, :, 0]) - np.minimum(b[:, None, 2], b[None, :, 2])

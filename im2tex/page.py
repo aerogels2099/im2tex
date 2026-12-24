@@ -70,6 +70,17 @@ def normalize_page(text: str, strict: bool = True) -> str:
     return _join(_parts(text, strict))
 
 
+_MATRIX = re.compile(r"(?:\\left )?([(\[|]) \\begin\{matrix\} ((?:(?!\\begin|\\end).)*) \\end\{matrix\} (?:\\right )?([)\]|])")
+
+
+def bracketed(formula: str) -> str:
+    """A normalized formula with the brackets around a matrix made part of it, as tall as it is: "( \\begin{matrix} ..
+    \\end{matrix} )", as the model writes, prints with small ones; "\\begin{pmatrix}" is the same writing."""
+    kind = {"()": "p", "[]": "b", "||": "v"}
+    return _MATRIX.sub(lambda m: f"\\begin{{{k}matrix}} {m[2]} \\end{{{k}matrix}}" if (k := kind.get(m[1] + m[3])) else m[0],
+                       formula)
+
+
 def line_label(line: str) -> str:
     """A page-format line -> the line format the model reads into: words as written, math as $ normalized $."""
     out = []
@@ -139,10 +150,11 @@ def page_metrics(preds: list[str], refs: list[str]) -> dict:
     """Mean normalized character edit distance of whole pages and the character error rate of their text
     (math left out), plus formula recall and precision over all pages: a formula counts as found when the
     same normalized formula appears on the predicted page. Formulas are compared in pieces cut at commas outside
-    brackets (_pieces), so a list written as one formula or as several counts the same."""
+    brackets (_pieces), so a list written as one formula or as several counts the same, and so does a matrix whose
+    brackets are written apart from it (bracketed)."""
     page_edit, text_cer, found, n_ref, n_pred = [], [], 0, 0, 0
     for pred, ref in zip(preds, refs, strict=True):
-        p, r = _parts(pred, strict=False), _parts(ref, strict=False)
+        p, r = ([(k, c if k == "text" else bracketed(c)) for k, c in _parts(t, strict=False)] for t in (pred, ref))
         pj, rj = _join(p), _join(r)
         page_edit.append(Levenshtein.distance(pj, rj) / max(len(pj), len(rj), 1))
         pt, rt = (" ".join(c for k, c in x if k == "text") for x in (p, r))

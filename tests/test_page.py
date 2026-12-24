@@ -39,3 +39,12 @@ def test_page_metrics_count_a_list_as_one_formula_or_several_the_same_but_not_co
     assert one["formulas"] == 2 and one["formula_recall"] == 1 and one["formula_precision"] == 1
     for f in (r"$f(x, y) = \{1, 2\}$", r"$\left( a, b \right]$"):
         assert page_metrics([f], [f])["formulas"] == 1
+
+
+def test_page_metrics_count_a_matrix_the_same_however_its_brackets_are_written():
+    m = r"\begin{matrix} 1 & 2 \\ 3 & 4 \end{matrix}"
+    for a, b, k in ("()p", "[]b", "||v"):
+        ref = f"$A = {m.replace('matrix', k + 'matrix')}$"
+        assert page_metrics([f"$A = {a} {m} {b}$"], [ref])["formula_recall"] == 1
+        assert page_metrics([rf"$A = \left{a} {m} \right{b}$"], [ref])["formula_recall"] == 1
+    assert page_metrics([f"$( {m} ]$"], [f"$( {m} )$"])["formula_recall"] == 0
