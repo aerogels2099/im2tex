@@ -31,6 +31,42 @@ def test_ink_is_found_on_uneven_paper_without_borders_or_what_shows_through():
     assert all(abs(b.box[3] - b.box[1] - 20.5) < 1.5 for b in blobs)
 
 
+def _ruled(page, tilt=0.0, grid=False, fill=110):
+    """The page with lines 50 px apart printed on it, falling `tilt` px per px, and a margin or a grid."""
+    d, (w, h) = ImageDraw.Draw(page), page.size
+    for y in range(-50, h, 50):
+        d.line((0, y, w, y + tilt * w), fill=fill, width=3)
+    for x in range(75, w, 50) if grid else (75,):
+        d.line((x, 0, x - tilt * h, h), fill=fill, width=3)
+    return page
+
+
+def test_lines_printed_on_the_paper_are_left_out_and_the_writing_over_them_kept_whole():
+    def write(page):
+        d = ImageDraw.Draw(page)
+        _word(d, 110, 130, 8)  # the lines run through these letters
+        d.rectangle((110, 299, 300, 304), fill=30)  # a fraction's bar on a line
+        return page
+
+    size = (1000, 1300)
+    plain = [b.box for b in find_blobs(np.asarray(write(Image.new("L", size, 235))), 1.0)]
+    assert len(plain) == 9
+    for paper in (dict(), dict(tilt=0.02), dict(grid=True), dict(fill=30)):  # the last as dark as the pen
+        blobs = find_blobs(np.asarray(write(_ruled(Image.new("L", size, 235), **paper))), 1.0)
+        letters = [b for b in blobs if b.box[1] < 200]
+        assert len(letters) == 8 and all(np.abs(np.subtract(b.box, p)).max() <= 6 for b, p in zip(letters, plain))
+    bar = [b.box for b in find_blobs(np.asarray(write(_ruled(Image.new("L", size, 235)))), 1.0) if b.box[1] > 200]
+    assert len(bar) == 1 and abs(bar[0][0] - 110) < 4 and abs(bar[0][2] - 301) < 4
+    assert find_blobs(np.asarray(_ruled(Image.new("L", size, 235))), 1.0) == []  # nothing written
+
+
+def test_a_few_long_lines_drawn_by_hand_are_kept():
+    page = Image.new("L", (1000, 1300), 235)
+    for y in (200, 300, 650):
+        ImageDraw.Draw(page).line((100, y, 900, y + 6), fill=30, width=5)
+    assert len(find_blobs(np.asarray(page), 1.0)) == 3
+
+
 def test_a_fraction_and_an_exponent_stay_on_their_line_between_close_ones():
     page = Image.new("L", (1000, 700), 240)
     d = ImageDraw.Draw(page)

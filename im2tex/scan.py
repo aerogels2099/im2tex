@@ -20,6 +20,9 @@ CHAR_PX = 32.0  # the median blob is drawn this large: a little more than a stro
 THICK = 5.0  # a blob this many times thicker than the page's pen is a shadow or a dark border, not writing
 SCAN = 0.8  # a picture covering this much of a page without ink is a scan of it, not a picture on it
 BAR_W, TERM, LIMIT = 0.9, 0.8, 0.7  # a fraction's bar: this wide, its terms this close; an integral's limits this
+RULES, SPAN, EVEN = 4, 0.5, 0.12  # ruled paper: this many lines this much of the page long, their gaps this even
+MARGIN = 0.8  # on ruled paper a line down this much of the page is its margin
+STRIP = 32  # pixels: a rule is followed across the page in steps this wide, so it may tilt or bend
 TALL = 3.0  # a blob taller than this (an integral sign, a brace) is no term or limit itself
 
 
@@ -43,10 +46,102 @@ def ink_darkness(gray: np.ndarray) -> np.ndarray:
     return np.clip(1 - gray / paper, 0, 1)
 
 
+def _long_lines(mask: np.ndarray, span: float) -> list[np.ndarray]:
+    """Lines running at least span of the way across a page's ink: the row each one is in, at every column."""
+    n = mask.shape[1] // STRIP
+    near = ndimage.maximum_filter1d(mask, 3, axis=0)  # a tilted line leaves its row within a strip
+    full = np.stack([near[:, max(k - 1, 0) * STRIP:(k + 2) * STRIP].mean(1) for k in range(n)], 1) > 0.75
+    found = []  # each strip's flat pieces of ink: [top, bottom, taken]
+    for k in range(n):
+        edges = np.flatnonzero(np.diff(np.pad(full[:, k].astype(np.int8), 1)))
+        found.append([[a, b - 1, False] for a, b in zip(edges[::2], edges[1::2]) if b - a <= PEN / 2])
+    lines = []
+    for k in range(n):
+        for piece in found[k]:
+            if piece[2]:
+                continue
+            xs, ys = [k], [(piece[0] + piece[1]) / 2]
+            slope = lambda a, b: (ys[b] - ys[a]) / max(xs[b] - xs[a], 1)
+            for j in range(k + 1, n):
+                y = ys[-1] + slope(-min(len(xs), 9), -1) * (j - xs[-1])
+                best = min((p for p in found[j] if not p[2] and p[0] - 3 <= y <= p[1] + 3),
+                           key=lambda p: abs(p[0] + p[1] - 2 * y), default=None)
+                if best:
+                    best[2] = True
+                    xs.append(j)
+                    ys.append(np.clip((best[0] + best[1]) / 2, y - 1.5, y + 1.5))  # a bar beside it can widen it
+            if len(xs) >= span * n:
+                m = min(len(xs), 9) - 1
+                ys = [ys[0] - slope(0, m) * (xs[0] + 1), *ys, ys[-1] + slope(-m - 1, -1) * (n + 1 - xs[-1])]
+                at = (np.array([-1, *xs, n + 1]) + 0.5) * STRIP
+                lines.append(np.interp(np.arange(mask.shape[1]), at, ys).round().astype(int))
+    return lines
+
+
+def _evenly(lines: list[np.ndarray]) -> bool:
+    """Whether lines are as many and as evenly spaced as those printed on ruled paper (one may be missing)."""
+    if len(lines) < RULES:
+        return False
+    gaps = np.diff(sorted(np.median(y) for y in lines))
+    steps = gaps / np.median(gaps)
+    return (np.abs(steps - np.round(steps)) <= EVEN).mean() >= 0.7
+
+
+def _erase(dark: np.ndarray, mask: np.ndarray, lines: list[np.ndarray], pen: float) -> np.ndarray:
+    """dark without the lines printed across it, but where the pen crosses, touches or follows them: there the ink is
+    thicker than the line, or as dark as the pen (`pen`) where the line is lighter."""
+    h, w = mask.shape
+    rows, x_all = np.arange(h)[:, None], np.arange(w)
+    top = np.maximum.accumulate(np.where(mask, -1, rows), 0) + 1  # of the ink above and below each pixel
+    end = np.minimum.accumulate(np.where(mask, h, rows)[::-1], 0)[::-1]
+    out = dark.copy()
+    for line in lines:
+        tries = np.stack([np.clip(line + d, 0, h - 1) for d in (0, -1, 1, -2, 2)])
+        on = mask[tries, x_all]
+        x, y = x_all[on.any(0)], tries[on.argmax(0), x_all][on.any(0)]
+        a, b = top[y, x], end[y, x]
+        level = dark[tries[:, x], x].max(0)
+        thick, usual = (ndimage.median_filter(v, w // 2, mode="nearest") for v in (b - a, level))  # they vary
+        written = (b - a > 1.5 * thick + 1) | (usual < 0.8 * pen) & (level > (usual + pen) / 2)
+        written = ndimage.binary_opening(written, np.ones(3))  # a pen is wider than that
+        along = ndimage.binary_opening(written, np.ones(PEN // 2))  # a fraction's bar on the line, in pieces
+        written |= ndimage.binary_closing(np.pad(along, PEN), np.ones(PEN))[PEN:-PEN]
+        for i, j, k in zip(x[~written], a[~written], b[~written]):
+            if k - j <= PEN / 2:
+                out[j:k, i] = 0
+    return out
+
+
+def _without_rules(dark: np.ndarray, ink: float) -> np.ndarray:
+    """ink_darkness of a page on ruled or grid paper -> the same without the lines printed on it. Paper is ruled if
+    long lines cross it evenly spaced; other pages, and a few long lines drawn by hand, are left as they are."""
+    mask = dark > FAINT * ink
+    across, down = _long_lines(mask, SPAN), _long_lines(mask.T, SPAN)
+    ruled, grid = _evenly(across), _evenly(down)
+    if ruled and not grid:
+        down = _long_lines(mask.T, MARGIN)
+    if not ruled and not grid:
+        return dark
+    across, down = across if ruled else [], down if ruled or grid else []
+    rest = dark.copy()
+    for lines, part in ((across, rest), (down, rest.T)):
+        for line in lines:
+            for d in range(-4, 5):
+                part[np.clip(line + d, 0, len(part) - 1), np.arange(len(line))] = 0
+    pen = np.percentile(rest[rest > FAINT * ink], 90) if (rest > FAINT * ink).any() else ink
+    dark = _erase(dark, mask, across, pen)
+    return _erase(dark.T, dark.T > FAINT * ink, down, pen).T
+
+
 def find_blobs(gray: np.ndarray, scale: float) -> list[Blob]:
-    """The connected blobs of ink on a page, specks, shadows and what the page's edge cuts (a dark border) left out.
+    """The connected blobs of ink on a page, specks, shadows, the lines of ruled paper and what the page's edge cuts (a
+    dark border) left out.
     Writing on the other side showing through is faint all over, so it has no pixel dark enough."""
     dark = ink_darkness(gray)
+    if not (dark > 0.25).any():
+        return []
+    ink = float(np.percentile(dark[dark > 0.25], 90))
+    dark = _without_rules(dark, ink)
     if not (dark > 0.25).any():
         return []
     ink = float(np.percentile(dark[dark > 0.25], 90))

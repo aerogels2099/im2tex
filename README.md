@@ -12,7 +12,7 @@ python scripts/read_pdf.py notes.pdf --markdown notes/  # each note as a Markdow
 
 `read_pdf.py` finds each line of writing from the pen strokes, in the order they were written (a line squeezed
 in later above others comes before them), or, on a page that is a scan of paper, from the ink on it, down the page
-and a column at a time (dark pen on plain or lightly ruled paper, scanned straight; less accurate than strokes),
+and a column at a time (dark pen on plain, ruled or grid paper, scanned straight; less accurate than strokes),
 and prints the page as text with `$...$`, a line that is all math as
 `$$...$$`. Typed text and pasted pictures are not read; ink in white (a white pen on OneNote's dark background) is.
 A table (titles over a rule, columns of cells; a truth
